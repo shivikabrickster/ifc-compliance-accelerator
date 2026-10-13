@@ -1,0 +1,21 @@
+[project]
+name = "ifc_compliance_accelerator"
+version = "0.1.0"
+description = "Sample: check CORENET X IFC submissions against building-code rules on Databricks"
+requires-python = ">=3.11"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pandas",
+    "numpy",
+    "ifcopenshell==0.9.0",
+    "ruff",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+
+[tool.ruff]
+line-length = 140

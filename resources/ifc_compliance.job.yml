@@ -1,0 +1,51 @@
+# Main Lakeflow Job: task 1 builds the rule library, task 2 checks the submission.
+# A new file in <volume>/corenet/ starts a run (file-arrival trigger; paused in the dev target).
+resources:
+  jobs:
+    ifc_compliance_job:
+      name: ifc-compliance-check
+      max_concurrent_runs: 1          # runs write the same tables; avoid concurrent appends
+      queue:
+        enabled: true
+      timeout_seconds: 7200
+      tags:
+        project: ifc-compliance-accelerator
+
+      trigger:
+        file_arrival:
+          url: /Volumes/${var.catalog}/${var.schema}/${resources.volumes.landing.name}/corenet/
+
+      # email_notifications:
+      #   on_failure:
+      #     - <team-distribution-list>
+
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: schema
+          default: ${var.schema}
+        - name: volume
+          default: ${resources.volumes.landing.name}
+        - name: clauses_in_scope
+          default: ${var.clauses_in_scope}
+        - name: sample_auto_approve
+          default: ${var.sample_auto_approve}
+
+      tasks:
+        - task_key: build_rule_library
+          notebook_task:
+            notebook_path: ../src/notebooks/01_build_rule_library.py
+
+        - task_key: check_submission
+          depends_on:
+            - task_key: build_rule_library
+          notebook_task:
+            notebook_path: ../src/notebooks/02_check_submission.py
+          environment_key: ifc
+
+      environments:
+        - environment_key: ifc
+          spec:
+            environment_version: "3"     # version the accelerator was tested on; test before moving to a newer one
+            dependencies:
+              - ifcopenshell==0.9.0

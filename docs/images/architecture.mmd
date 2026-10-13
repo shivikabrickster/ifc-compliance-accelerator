@@ -1,0 +1,43 @@
+---
+config:
+  look: handDrawn
+  theme: neutral
+  fontFamily: "Comic Sans MS, Segoe Print, Bradley Hand, cursive"
+---
+flowchart LR
+    CX(["CORENET X submission<br/>IFC BIM models + manifest JSON"]):::src
+    AD(["Approved Document<br/>PDF rulebook"]):::src
+    MX(["IFC+SG Excel<br/>Mapping File"]):::src
+    GIT(["Git repo<br/>Declarative Automation Bundle"]):::src
+
+    subgraph WS["Databricks workspace · Unity Catalog"]
+        direction LR
+        VOL{{"Landing Volume<br/>submission files + reference documents"}}:::stage
+        JOB(("Lakeflow Job<br/>file-arrival trigger")):::stage
+        RULES["Task 1: rule library<br/>ai_parse_document · ai_extract ·<br/>approved rules only"]:::pipe
+        CHECK["Task 2: check submission<br/>Bronze → Silver → Gold ·<br/>metric view"]:::pipe
+        KERB["Optional: kerb check<br/>3D geometry · spatial SQL"]:::pipe
+        DASH["AI/BI dashboard"]:::pipe
+        GENIE["Genie Agent"]:::pipe
+    end
+
+    REV(["Policy reviewer<br/>approves rules"]):::src
+    OFF(["Plan-checking officer<br/>search · review · trace to element"]):::src
+
+    GIT -.->|"databricks bundle deploy"| WS
+    CX -->|"Lands in"| VOL
+    AD -->|"Stored in"| VOL
+    MX -->|"Stored in"| VOL
+    VOL -.->|"New file triggers"| JOB
+    JOB -->|"Runs"| RULES
+    RULES -->|"Then"| CHECK
+    REV -.->|"Approves"| RULES
+    CHECK -.->|"Railings"| KERB
+    CHECK -->|"Serves"| DASH
+    CHECK -->|"Serves"| GENIE
+    DASH --> OFF
+    GENIE -->|"Answers + trace-back"| OFF
+
+    classDef src fill:#d8f0d8,stroke:#2f7d32,color:#15371a;
+    classDef pipe fill:#d8e6f7,stroke:#2f5d9e,color:#102a4c;
+    classDef stage fill:#f7dede,stroke:#b23b3b,color:#4c1414;

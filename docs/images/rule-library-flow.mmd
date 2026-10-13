@@ -1,0 +1,40 @@
+---
+config:
+  look: handDrawn
+  theme: neutral
+  fontFamily: "Comic Sans MS, Segoe Print, Bradley Hand, cursive"
+---
+flowchart LR
+    AD(["Approved Document<br/>PDF"]):::src
+    MX(["IFC+SG Excel<br/>Mapping File"]):::src
+
+    subgraph RL["01_build_rule_library (Job task 1)"]
+        direction LR
+        B["cx_bronze_rule_documents<br/>ai_parse_document"]:::pipe
+        C["cx_silver_clauses<br/>every clause · text + page"]:::pipe
+        S{{"clauses_in_scope<br/>Job parameter"}}:::stage
+        M["cx_ref_ifcsg_mapping<br/>Excel reader"]:::pipe
+        P["cx_ref_clause_mapping<br/>ai_extract picks the row"]:::pipe
+        R["cx_ref_rules (drafts)<br/>ai_extract reads the limits<br/>+ confidence scores"]:::pipe
+        V["cx_ref_rule_reviews<br/>reviewer decisions<br/>(kept across runs)"]:::pipe
+        A["cx_ref_rules (applied)<br/>approved rules active"]:::pipe
+    end
+
+    REV(["Policy reviewer"]):::src
+    PIPE(["02_check_submission<br/>(Job task 2)"]):::src
+
+    AD -->|"Parsed"| B
+    B -->|"Split into clauses"| C
+    C --> S
+    S -->|"Selected clauses"| P
+    MX -->|"Loaded"| M
+    M -->|"Real rows to choose from"| P
+    P -->|"Clause + property"| R
+    R -->|"Drafts to review"| V
+    REV -.->|"Approves"| V
+    V -->|"Decisions applied"| A
+    A ==>|"Approved rules only"| PIPE
+
+    classDef src fill:#d8f0d8,stroke:#2f7d32,color:#15371a;
+    classDef pipe fill:#d8e6f7,stroke:#2f5d9e,color:#102a4c;
+    classDef stage fill:#f7dede,stroke:#b23b3b,color:#4c1414;

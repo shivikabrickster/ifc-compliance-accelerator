@@ -1,0 +1,32 @@
+# Optional Job: 3D geometry check of railings on kerbs. Run on demand after ifc_compliance_job.
+resources:
+  jobs:
+    kerb_check_job:
+      name: ifc-compliance-kerb-check
+      max_concurrent_runs: 1
+      timeout_seconds: 3600
+      tags:
+        project: ifc-compliance-accelerator
+
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: schema
+          default: ${var.schema}
+        - name: volume
+          default: ${resources.volumes.landing.name}
+        - name: tolerance_mm
+          default: "20"
+
+      tasks:
+        - task_key: check_railing_kerbs
+          notebook_task:
+            notebook_path: ../src/notebooks/03_check_railing_kerbs.py
+          environment_key: ifc
+
+      environments:
+        - environment_key: ifc
+          spec:
+            environment_version: "3"
+            dependencies:
+              - ifcopenshell==0.9.0

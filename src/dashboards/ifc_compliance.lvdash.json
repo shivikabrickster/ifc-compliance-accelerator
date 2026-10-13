@@ -1,0 +1,1060 @@
+{
+  "datasets": [
+    {
+      "name": "ds_metrics",
+      "displayName": "Compliance metrics (metric view)",
+      "asset_name": "main.ifc_compliance.cx_gold_compliance_metrics"
+    },
+    {
+      "name": "ds_breaches",
+      "displayName": "Findings to trace",
+      "queryLines": [
+        "SELECT r.clause_ref, concat(r.clause_ref, ' ', r.rule_name) AS clause_label, c.element_type, c.storey,\n",
+        "  c.element_name, c.metric_mm, c.type_of_barrier, c.other_values, c.ifc_guid,\n",
+        "  CASE c.value_status WHEN 'breach' THEN 'Breach: to review' WHEN 'set aside' THEN 'Set aside: below review threshold (e.g. kerb rail)' ELSE 'Value missing: regulatory property empty' END AS review_note\n",
+        "FROM cx_gold_compliance_results c JOIN cx_ref_rules r USING (rule_id)\n",
+        "WHERE c.value_status <> 'compliant'\n",
+        "ORDER BY r.clause_ref, c.value_status, c.metric_mm"
+      ]
+    },
+    {
+      "name": "ds_rules",
+      "displayName": "Rules in use",
+      "queryLines": [
+        "SELECT clause_ref, rule_name, element_type, min_mm, max_mm, source_page, doc_version, review_status, reviewer,\n",
+        "  mapping_source, clause_text\n",
+        "FROM cx_ref_rules WHERE is_active\n",
+        "ORDER BY clause_ref"
+      ]
+    },
+    {
+      "name": "ds_package",
+      "displayName": "Submission package (manifest)",
+      "queryLines": [
+        "SELECT CASE WHEN agency = 'ALL' THEN 'Shared BIM models (all agencies)' ELSE agency END AS agency, source_path AS section, file_name, lower(substring_index(file_name, '.', -1)) AS file_type\n",
+        "FROM cx_silver_submission_files\n"
+      ]
+    },
+    {
+      "name": "ds_linkage",
+      "displayName": "Models received vs manifest",
+      "queryLines": [
+        "WITH listed AS (SELECT file_name FROM cx_silver_submission_files WHERE lower(file_name) LIKE '%.ifc'),\n",
+        "     received AS (SELECT file_name FROM cx_bronze_ifc_files)\n",
+        "SELECT coalesce(r.file_name, l.file_name) AS model_file,\n",
+        "       CASE WHEN r.file_name IS NOT NULL AND l.file_name IS NOT NULL THEN 'Received and listed in the manifest'\n",
+        "            WHEN r.file_name IS NOT NULL THEN 'Received, not listed in this manifest'\n",
+        "            ELSE 'Listed in the manifest, not received' END AS status\n",
+        "FROM received r FULL OUTER JOIN listed l ON r.file_name = l.file_name\n",
+        "ORDER BY status, model_file\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "main",
+      "displayName": "Compliance",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# CORENET X compliance\n",
+                "Values read from the IFC-SG regulatory property sets (no 3D geometry). An empty regulatory value is reported as missing, not passed. Every finding traces to its IFC element and storey."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "clause_filter",
+            "queries": [
+              {
+                "name": "q_clause_label_metrics",
+                "query": {
+                  "datasetName": "ds_metrics",
+                  "fields": [
+                    {
+                      "name": "clause_label",
+                      "expression": "`clause_label`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "q_clause_label_breaches",
+                "query": {
+                  "datasetName": "ds_breaches",
+                  "fields": [
+                    {
+                      "name": "clause_label",
+                      "expression": "`clause_label`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "clause_label",
+                    "displayName": "Clause",
+                    "queryName": "q_clause_label_metrics"
+                  },
+                  {
+                    "fieldName": "clause_label",
+                    "displayName": "Clause",
+                    "queryName": "q_clause_label_breaches"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Clause"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "storey_filter",
+            "queries": [
+              {
+                "name": "q_storey_metrics",
+                "query": {
+                  "datasetName": "ds_metrics",
+                  "fields": [
+                    {
+                      "name": "storey",
+                      "expression": "`storey`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "q_storey_breaches",
+                "query": {
+                  "datasetName": "ds_breaches",
+                  "fields": [
+                    {
+                      "name": "storey",
+                      "expression": "`storey`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "storey",
+                    "displayName": "Storey",
+                    "queryName": "q_storey_metrics"
+                  },
+                  {
+                    "fieldName": "storey",
+                    "displayName": "Storey",
+                    "queryName": "q_storey_breaches"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Storey"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "bar_clause",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_metrics",
+                  "fields": [
+                    {
+                      "name": "clause_label",
+                      "expression": "`clause_label`"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    },
+                    {
+                      "name": "measure(Elements checked)",
+                      "expression": "MEASURE(`Elements checked`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "clause_label",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Clause"
+                },
+                "y": {
+                  "fieldName": "measure(Elements checked)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Elements"
+                },
+                "color": {
+                  "fieldName": "status",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Compliant",
+                        "color": "#21918C"
+                      },
+                      {
+                        "value": "Breach",
+                        "color": "#FF7054"
+                      },
+                      {
+                        "value": "Set aside",
+                        "color": "#9AA5AD"
+                      },
+                      {
+                        "value": "Value missing",
+                        "color": "#FFA600"
+                      }
+                    ]
+                  },
+                  "displayName": "Status"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Elements checked by clause and status"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 7,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "bar_storey",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_breaches",
+                  "fields": [
+                    {
+                      "name": "storey",
+                      "expression": "`storey`"
+                    },
+                    {
+                      "name": "element_type",
+                      "expression": "`element_type`"
+                    },
+                    {
+                      "name": "n",
+                      "expression": "COUNT(`ifc_guid`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "n",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Breaches"
+                },
+                "y": {
+                  "fieldName": "storey",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Storey"
+                },
+                "color": {
+                  "fieldName": "element_type",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Barrier",
+                        "color": "#FF7054"
+                      },
+                      {
+                        "value": "Stair tread",
+                        "color": "#FFA600"
+                      },
+                      {
+                        "value": "Handrail",
+                        "color": "#995495"
+                      }
+                    ]
+                  },
+                  "displayName": "Element"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Findings by storey (breach, set aside, value missing)"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 7,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "tbl_breaches",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_breaches",
+                  "fields": [
+                    {
+                      "name": "clause_ref",
+                      "expression": "`clause_ref`"
+                    },
+                    {
+                      "name": "element_type",
+                      "expression": "`element_type`"
+                    },
+                    {
+                      "name": "storey",
+                      "expression": "`storey`"
+                    },
+                    {
+                      "name": "element_name",
+                      "expression": "`element_name`"
+                    },
+                    {
+                      "name": "metric_mm",
+                      "expression": "`metric_mm`"
+                    },
+                    {
+                      "name": "type_of_barrier",
+                      "expression": "`type_of_barrier`"
+                    },
+                    {
+                      "name": "other_values",
+                      "expression": "`other_values`"
+                    },
+                    {
+                      "name": "review_note",
+                      "expression": "`review_note`"
+                    },
+                    {
+                      "name": "ifc_guid",
+                      "expression": "`ifc_guid`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "clause_ref",
+                    "displayName": "Clause",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "element_type",
+                    "displayName": "Element",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "storey",
+                    "displayName": "Storey",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "element_name",
+                    "displayName": "Element name",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "metric_mm",
+                    "displayName": "Measured (mm)",
+                    "type": "integer"
+                  },
+                  {
+                    "fieldName": "type_of_barrier",
+                    "displayName": "Barrier type",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "other_values",
+                    "displayName": "Other property sets",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "review_note",
+                    "displayName": "Note",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "ifc_guid",
+                    "displayName": "IFC GUID (trace-back)",
+                    "type": "string"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Findings with trace-back to the IFC element"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 13,
+            "width": 12,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_checked",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_metrics",
+                  "fields": [
+                    {
+                      "name": "measure(Elements checked)",
+                      "expression": "MEASURE(`Elements checked`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Elements checked)",
+                  "displayName": "Elements checked",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Elements checked"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_breaches",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_metrics",
+                  "fields": [
+                    {
+                      "name": "measure(Breaches raw)",
+                      "expression": "MEASURE(`Breaches raw`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Breaches raw)",
+                  "displayName": "Breaches (raw)",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Breaches (raw)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 4,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_review",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_metrics",
+                  "fields": [
+                    {
+                      "name": "measure(Breaches to review)",
+                      "expression": "MEASURE(`Breaches to review`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Breaches to review)",
+                  "displayName": "To review",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "To review"
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 4,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_missing",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_metrics",
+                  "fields": [
+                    {
+                      "name": "measure(Value missing)",
+                      "expression": "MEASURE(`Value missing`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Value missing)",
+                  "displayName": "Value missing",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Value missing"
+              }
+            }
+          },
+          "position": {
+            "x": 7,
+            "y": 4,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_rate",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_metrics",
+                  "fields": [
+                    {
+                      "name": "measure(Compliance rate)",
+                      "expression": "MEASURE(`Compliance rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Compliance rate)",
+                  "displayName": "Compliance rate (where measured)",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Compliance rate (where measured)"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 4,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "tbl_rules",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_rules",
+                  "fields": [
+                    {
+                      "name": "clause_ref",
+                      "expression": "`clause_ref`"
+                    },
+                    {
+                      "name": "rule_name",
+                      "expression": "`rule_name`"
+                    },
+                    {
+                      "name": "element_type",
+                      "expression": "`element_type`"
+                    },
+                    {
+                      "name": "min_mm",
+                      "expression": "`min_mm`"
+                    },
+                    {
+                      "name": "max_mm",
+                      "expression": "`max_mm`"
+                    },
+                    {
+                      "name": "source_page",
+                      "expression": "`source_page`"
+                    },
+                    {
+                      "name": "doc_version",
+                      "expression": "`doc_version`"
+                    },
+                    {
+                      "name": "reviewer",
+                      "expression": "`reviewer`"
+                    },
+                    {
+                      "name": "mapping_source",
+                      "expression": "`mapping_source`"
+                    },
+                    {
+                      "name": "clause_text",
+                      "expression": "`clause_text`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "clause_ref",
+                    "displayName": "Clause",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "rule_name",
+                    "displayName": "Rule",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "element_type",
+                    "displayName": "Applies to",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "min_mm",
+                    "displayName": "Min (mm)",
+                    "type": "float"
+                  },
+                  {
+                    "fieldName": "max_mm",
+                    "displayName": "Max (mm)",
+                    "type": "float"
+                  },
+                  {
+                    "fieldName": "source_page",
+                    "displayName": "Page",
+                    "type": "integer"
+                  },
+                  {
+                    "fieldName": "doc_version",
+                    "displayName": "Approved Document",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "reviewer",
+                    "displayName": "Approved by",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "mapping_source",
+                    "displayName": "IFC property (IFC+SG mapping)",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "clause_text",
+                    "displayName": "Clause text",
+                    "type": "string"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Rules in use: approved rules, traced to the Approved Document"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 20,
+            "width": 12,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "txt_package",
+            "textbox_spec": "## Submission package\nThe CORENET X manifest of the submission: every file it lists, which agency reviews it, and whether the models received match it. Mask personal data before files are loaded."
+          },
+          "position": {
+            "x": 0,
+            "y": 25,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "bar_agency",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_package",
+                  "fields": [
+                    {
+                      "name": "agency",
+                      "expression": "`agency`"
+                    },
+                    {
+                      "name": "files",
+                      "expression": "COUNT(`file_name`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "agency",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Agency"
+                },
+                "y": {
+                  "fieldName": "files",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Files"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Files in the submission by agency"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 27,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "tbl_sections",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_package",
+                  "fields": [
+                    {
+                      "name": "agency",
+                      "expression": "`agency`"
+                    },
+                    {
+                      "name": "section",
+                      "expression": "`section`"
+                    },
+                    {
+                      "name": "file_type",
+                      "expression": "`file_type`"
+                    },
+                    {
+                      "name": "files",
+                      "expression": "COUNT(`file_name`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "agency",
+                    "displayName": "Agency",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "section",
+                    "displayName": "Section",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "file_type",
+                    "displayName": "File type",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "files",
+                    "displayName": "Files",
+                    "type": "integer"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Sections and file types"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 27,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "tbl_linkage",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_linkage",
+                  "fields": [
+                    {
+                      "name": "model_file",
+                      "expression": "`model_file`"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "model_file",
+                    "displayName": "IFC model",
+                    "type": "string"
+                  },
+                  {
+                    "fieldName": "status",
+                    "displayName": "Check",
+                    "type": "string"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Linkage check: models received vs models the manifest lists"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 33,
+            "width": 12,
+            "height": 4
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "canvasBackgroundColor": {
+        "light": "#FCFCFC",
+        "dark": "#1F272D"
+      },
+      "widgetBackgroundColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "fontColor": {
+        "light": "#11171C",
+        "dark": "#E8ECF0"
+      },
+      "selectionColor": {
+        "light": "#2272B4",
+        "dark": "#8ACAFF"
+      },
+      "visualizationColors": [
+        "#1D425C",
+        "#2272B4",
+        "#21918C",
+        "#FFA600",
+        "#FF7054",
+        "#995495",
+        "#DE5582"
+      ],
+      "widgetHeaderAlignment": "LEFT"
+    },
+    "genieSpace": {
+      "isEnabled": true,
+      "enablementMode": "ENABLED"
+    }
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "sequenceNo": "SAMPLE-0001",
+  "projectNo": "SAMPLE-PROJECT",
+  "gateway": "Design",
+  "typeCode": "NEW",
+  "submissionDate": "2026-01-01",
+  "attachments": [
+    {
+      "name": "SAMPLE-ARC-0001.ifc",
+      "sourcePath": "BIM models",
+      "attachmentType": "FILE",
+      "discipline": "ARC",
+      "metadata": {
+        "typeOfFile": [
+          {
+            "value": "IFC",
+            "displayValue": "BIM model"
+          }
+        ],
+        "agency": [
+          {
+            "displayValue": "ALL"
+          }
+        ],
+        "agencySubSection": [
+          {
+            "displayValue": "BIM models"
+          }
+        ],
+        "isPlan": [
+          {
+            "displayValue": "Yes"
+          }
+        ],
+        "fileHash": [
+          {
+            "displayValue": "9fc2fcbaf5fd81665ca8903795d9d0bd868ad41e0521da1e79419c4706e5bf4a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "listed-not-received-STR-0001.ifc",
+      "sourcePath": "BIM models",
+      "attachmentType": "FILE",
+      "discipline": "ARC",
+      "metadata": {
+        "typeOfFile": [
+          {
+            "value": "IFC",
+            "displayValue": "BIM model"
+          }
+        ],
+        "agency": [
+          {
+            "displayValue": "ALL"
+          }
+        ],
+        "agencySubSection": [
+          {
+            "displayValue": "BIM models"
+          }
+        ],
+        "isPlan": [
+          {
+            "displayValue": "Yes"
+          }
+        ],
+        "fileHash": [
+          {
+            "displayValue": "n/a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "fire-safety-report.pdf",
+      "sourcePath": "Fire safety",
+      "attachmentType": "FILE",
+      "discipline": "ARC",
+      "metadata": {
+        "typeOfFile": [
+          {
+            "value": "PDF",
+            "displayValue": "Report"
+          }
+        ],
+        "agency": [
+          {
+            "displayValue": "SCDF"
+          }
+        ],
+        "agencySubSection": [
+          {
+            "displayValue": "Fire safety"
+          }
+        ],
+        "isPlan": [
+          {
+            "displayValue": "No"
+          }
+        ],
+        "fileHash": [
+          {
+            "displayValue": "n/a"
+          }
+        ]
+      }
+    }
+  ]
+}

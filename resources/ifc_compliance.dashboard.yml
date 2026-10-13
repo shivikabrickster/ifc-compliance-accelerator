@@ -1,0 +1,10 @@
+# AI/BI dashboard. SQL datasets take their catalog and schema from dataset_catalog / dataset_schema.
+resources:
+  dashboards:
+    ifc_compliance_dashboard:
+      display_name: IFC compliance (CORENET X)
+      file_path: ../src/dashboards/ifc_compliance.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema}
+      embed_credentials: false

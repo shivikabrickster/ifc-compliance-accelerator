@@ -1,0 +1,56 @@
+# Declarative Automation Bundle (DABs, formerly Databricks Asset Bundles) for the IFC compliance accelerator.
+# Docs: https://docs.databricks.com/aws/en/dev-tools/bundles/
+#
+# No workspace host, warehouse ID, token or principal is stored here. Supply them at deploy time:
+#   databricks bundle deploy -t dev  -p <cli-profile> --var warehouse_id=<id>
+#   databricks bundle deploy -t prod -p <cli-profile> --var warehouse_id=<id> --var service_principal_id=<application-id>
+# or set BUNDLE_VAR_<name> environment variables in CI/CD.
+bundle:
+  name: ifc_compliance_accelerator
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for the tables and the landing Volume.
+    default: main
+  schema:
+    description: Existing schema for the tables and the landing Volume.
+    default: ifc_compliance
+  volume_name:
+    description: Name of the managed landing Volume (created by this bundle).
+    default: landing
+  warehouse_id:
+    description: SQL warehouse ID for the dashboard and the Genie space. No default; pass it at deploy time.
+  clauses_in_scope:
+    description: Approved Document clause numbers to turn into rules (comma-separated).
+    default: H.3.2.1,E.3.4.2,E.3.6.2
+  sample_auto_approve:
+    description: Sample only. "true" approves draft rules automatically; keep "false" where a person must approve.
+    default: "false"
+  service_principal_id:
+    description: Application ID of the service principal that runs production jobs (prod target only).
+    default: ""
+
+targets:
+  dev:
+    # Development copy: resources are prefixed "[dev <user>]", triggers are paused, deploys land in the user's folder.
+    mode: development
+    default: true
+    variables:
+      sample_auto_approve: "true"
+
+  prod:
+    mode: production
+    git:
+      branch: main
+    workspace:
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    run_as:
+      service_principal_name: ${var.service_principal_id}
+    permissions:
+      - service_principal_name: ${var.service_principal_id}
+        level: CAN_MANAGE
+    variables:
+      sample_auto_approve: "false"

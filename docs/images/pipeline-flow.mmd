@@ -1,0 +1,39 @@
+---
+config:
+  look: handDrawn
+  theme: neutral
+  fontFamily: "Comic Sans MS, Segoe Print, Bradley Hand, cursive"
+---
+flowchart LR
+    VOL(["Volume landing/corenet<br/>IFC models + manifest"]):::src
+    RULES(["cx_ref_rules<br/>approved rules<br/>(from Job task 1)"]):::src
+
+    subgraph PL["02_check_submission (Job task 2)"]
+        direction LR
+        BI["cx_bronze_ifc_files<br/>binaryFile reader"]:::pipe
+        BM["cx_bronze_manifest ·<br/>cx_silver_submission_files<br/>read_files (JSON)"]:::pipe
+        LK{{"Linkage check<br/>models vs manifest"}}:::stage
+        SP["cx_silver_ifc_properties<br/>ifcopenshell · one model per Spark job"]:::pipe
+        SE["cx_silver_elements<br/>one row per element · mm"]:::pipe
+        G["cx_gold_compliance_results<br/>each element vs each approved rule<br/>status + IFC GlobalId"]:::pipe
+        MV["cx_gold_compliance_metrics<br/>metric view"]:::pipe
+    end
+
+    OUT(["Dashboard + Genie"]):::src
+
+    VOL -->|"Models"| BI
+    VOL -->|"Manifest"| BM
+    BI --> LK
+    BM --> LK
+    BI -->|"Parse properties"| SP
+    RULES -.->|"Element classes"| SP
+    SP -->|"Clean + enrich"| SE
+    SE -->|"Check"| G
+    RULES -.->|"Rules"| G
+    G -->|"Measures"| MV
+    MV ==>|"Serves"| OUT
+    G ==>|"Findings"| OUT
+
+    classDef src fill:#d8f0d8,stroke:#2f7d32,color:#15371a;
+    classDef pipe fill:#d8e6f7,stroke:#2f5d9e,color:#102a4c;
+    classDef stage fill:#f7dede,stroke:#b23b3b,color:#4c1414;

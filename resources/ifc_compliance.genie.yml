@@ -1,0 +1,133 @@
+# Genie Agent (bundle resource type: genie_spaces) over the Gold and Silver tables. Table names use the bundle's catalog and schema variables,
+# so the body is inline YAML (marshalled to JSON at deploy time).
+resources:
+  genie_spaces:
+    ifc_compliance_genie:
+      title: IFC compliance (CORENET X)
+      description: Ask about building-code compliance of a CORENET X submission, with trace-back to each IFC element.
+      warehouse_id: ${var.warehouse_id}
+      parent_path: ${workspace.file_path}
+      serialized_space:
+        version: 2
+        config:
+          sample_questions:
+          - id: a0000000000000000000000000000001
+            question:
+            - How many staircase treads fall below the 275 mm minimum, and on which storeys?
+          - id: a0000000000000000000000000000002
+            question:
+            - Which safety barriers are below 1000 mm after excluding short bump and kerb rails?
+          - id: a0000000000000000000000000000003
+            question:
+            - Show the compliance breach count for each clause
+          - id: a0000000000000000000000000000004
+            question:
+            - List the non-compliant stair flights with their tread length and storey
+          - id: a0000000000000000000000000000005
+            question:
+            - What does clause H.3.2.1 say, and what exceptions does the barrier rule not model?
+          - id: a0000000000000000000000000000006
+            question:
+            - Which storey has the most staircase tread breaches?
+          - id: a0000000000000000000000000000007
+            question:
+            - How many files are in the submission for each agency?
+        data_sources:
+          tables:
+          - identifier: ${var.catalog}.${var.schema}.cx_gold_compliance_metrics
+          - identifier: ${var.catalog}.${var.schema}.cx_gold_compliance_results
+          - identifier: ${var.catalog}.${var.schema}.cx_ref_rule_reviews
+          - identifier: ${var.catalog}.${var.schema}.cx_ref_rules
+          - identifier: ${var.catalog}.${var.schema}.cx_silver_clauses
+          - identifier: ${var.catalog}.${var.schema}.cx_silver_elements
+          - identifier: ${var.catalog}.${var.schema}.cx_silver_ifc_properties
+          - identifier: ${var.catalog}.${var.schema}.cx_silver_submission_files
+        instructions:
+          example_question_sqls:
+          - id: b0000000000000000000000000000001
+            question:
+            - Which safety barriers are below 1000 mm after excluding short bump and kerb rails?
+            sql:
+            - 'SELECT storey, element_name, metric_mm AS height_mm, type_of_barrier, sg_rule_group, ifc_guid
+
+              '
+            - 'FROM ${var.catalog}.${var.schema}.cx_gold_compliance_results
+
+              '
+            - 'WHERE element_type = ''Barrier'' AND value_status = ''breach''
+
+              '
+            - ORDER BY height_mm
+          - id: b0000000000000000000000000000002
+            question:
+            - Show the compliance breach count for each clause
+            sql:
+            - 'SELECT clause_label,
+
+              '
+            - '  MEASURE(`Elements checked`) AS checked,
+
+              '
+            - '  MEASURE(`Compliant`) AS compliant,
+
+              '
+            - '  MEASURE(`Breaches to review`) AS breaches_to_review,
+
+              '
+            - '  MEASURE(`Set aside`) AS set_aside,
+
+              '
+            - '  MEASURE(`Value missing`) AS value_missing
+
+              '
+            - 'FROM ${var.catalog}.${var.schema}.cx_gold_compliance_metrics
+
+              '
+            - GROUP BY clause_label ORDER BY clause_label
+          text_instructions:
+          - id: c0000000000000000000000000000001
+            content:
+            - 'This Genie Agent answers building-code compliance questions over a CORENET X submission. Values are read from the IFC model''s
+              property sets (no 3D geometry), with the property sets named in the IFC+SG Excel Mapping File as the authoritative source (railing
+              height: SGPset_RailingDimension; tread and riser: Pset_StairFlightCommon).
+
+              '
+            - 'For counts, totals and rates (elements checked, compliant, breaches to review, set aside, value missing, compliance rate) use the
+              metric view cx_gold_compliance_metrics with MEASURE(), grouped by clause_label, element_type, storey or status. Its compliance rate
+              already excludes elements whose value is missing. Use cx_gold_compliance_results only when the question asks for individual elements
+              (names, storeys, GUIDs).
+
+              '
+            - 'Primary table: cx_gold_compliance_results, one row per element checked against one rule. Key columns: element_type (''Barrier'',
+              ''Handrail'', ''Stair tread''), metric_mm (value in millimetres, NULL when missing), value_status, storey, element_name, ifc_guid
+              (trace-back to the IFC element), type_of_barrier, sg_rule_group, other_values (what the generic property sets say).
+
+              '
+            - 'value_status meanings: ''compliant'' = meets the rule; ''breach'' = fails the rule and should be reviewed; ''set aside'' = fails
+              only because it is a short kerb or bump rail below the rule''s review threshold (review_min_mm in cx_ref_rules), not a regulated
+              fall barrier; ''value missing'' = the regulatory property is empty in the model, so the element cannot be assessed and needs follow-up.
+              Never count ''value missing'' as compliant.
+
+              '
+            - 'When asked for breaches or items to review, use value_status = ''breach''. When asked about data gaps or unassessed elements, use
+              value_status = ''value missing''. Always include ifc_guid, storey and element_name so a finding can be traced to the model.
+
+              '
+            - 'cx_ref_rules maps rule_id to the clause (clause_ref, rule_name, min_mm, max_mm, review_min_mm, source_pset). When reporting by
+              clause, join on rule_id and show clause_ref and rule_name, never the bare rule_id. Read each rule''s limits from min_mm and max_mm
+              in cx_ref_rules; never assume a limit.
+
+              '
+            - cx_silver_elements has one row per element (height_mm from the regulatory set, height_mm_generic from Pset_RailingCommon, tread_mm,
+              riser_mm, railing_role). cx_silver_ifc_properties holds every extracted property row.
+            - '
+
+              cx_silver_clauses holds the verbatim text and page of every Approved Document clause. When asked what a clause says or where a rule
+              comes from, quote clause_text and give the page. cx_ref_rules also carries clause_text, source_page and clause_condition (exceptions
+              the rule does not model).'
+            - '
+
+              cx_silver_submission_files lists every file in the CORENET X submission manifest: file_name, agency (ALL is not an agency: it marks
+              the shared BIM models used by every agency; never count ALL as an agency), source_path (section), type_of_file, file_hash. cx_ref_rule_reviews
+              holds the policy reviewer''s decision per clause (decision approved or rejected, reviewer, reviewed_at). Only rules with is_active
+              = true in cx_ref_rules are applied.'

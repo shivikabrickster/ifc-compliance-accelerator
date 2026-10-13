@@ -1,0 +1,9 @@
+# Governed landing Volume: corenet/ (submissions, watched by the Job trigger) and rulebook/ (reference documents).
+resources:
+  volumes:
+    landing:
+      catalog_name: ${var.catalog}
+      schema_name: ${var.schema}
+      name: ${var.volume_name}
+      volume_type: MANAGED
+      comment: Landing zone for CORENET X submissions (corenet/) and reference documents (rulebook/).
