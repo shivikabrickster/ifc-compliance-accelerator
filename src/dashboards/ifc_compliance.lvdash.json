@@ -2,8 +2,20 @@
   "datasets": [
     {
       "name": "ds_metrics",
-      "displayName": "Compliance metrics (metric view)",
-      "asset_name": "main.ifc_compliance.cx_gold_compliance_metrics"
+      "displayName": "Compliance metrics (from the metric view)",
+      "queryLines": [
+        "-- Governed measures from the metric view, one row per clause, storey and status.\n",
+        "-- Catalog and schema come from the bundle (dataset_catalog / dataset_schema).\n",
+        "SELECT clause_label, storey, status,\n",
+        "       MEASURE(`Elements checked`)   AS elements_checked,\n",
+        "       MEASURE(`Compliant`)          AS compliant,\n",
+        "       MEASURE(`Breaches raw`)       AS breaches_raw,\n",
+        "       MEASURE(`Breaches to review`) AS breaches_to_review,\n",
+        "       MEASURE(`Set aside`)          AS set_aside,\n",
+        "       MEASURE(`Value missing`)      AS value_missing\n",
+        "FROM cx_gold_compliance_metrics\n",
+        "GROUP BY ALL\n"
+      ]
     },
     {
       "name": "ds_breaches",
@@ -212,8 +224,8 @@
                       "expression": "`status`"
                     },
                     {
-                      "name": "measure(Elements checked)",
-                      "expression": "MEASURE(`Elements checked`)"
+                      "name": "sum(elements_checked)",
+                      "expression": "SUM(`elements_checked`)"
                     }
                   ],
                   "disaggregated": false
@@ -232,7 +244,7 @@
                   "displayName": "Clause"
                 },
                 "y": {
-                  "fieldName": "measure(Elements checked)",
+                  "fieldName": "sum(elements_checked)",
                   "scale": {
                     "type": "quantitative"
                   },
@@ -481,8 +493,8 @@
                   "datasetName": "ds_metrics",
                   "fields": [
                     {
-                      "name": "measure(Elements checked)",
-                      "expression": "MEASURE(`Elements checked`)"
+                      "name": "sum(elements_checked)",
+                      "expression": "SUM(`elements_checked`)"
                     }
                   ],
                   "disaggregated": false
@@ -494,7 +506,7 @@
               "widgetType": "counter",
               "encodings": {
                 "value": {
-                  "fieldName": "measure(Elements checked)",
+                  "fieldName": "sum(elements_checked)",
                   "displayName": "Elements checked",
                   "format": {
                     "type": "number-plain",
@@ -528,8 +540,8 @@
                   "datasetName": "ds_metrics",
                   "fields": [
                     {
-                      "name": "measure(Breaches raw)",
-                      "expression": "MEASURE(`Breaches raw`)"
+                      "name": "sum(breaches_raw)",
+                      "expression": "SUM(`breaches_raw`)"
                     }
                   ],
                   "disaggregated": false
@@ -541,7 +553,7 @@
               "widgetType": "counter",
               "encodings": {
                 "value": {
-                  "fieldName": "measure(Breaches raw)",
+                  "fieldName": "sum(breaches_raw)",
                   "displayName": "Breaches (raw)",
                   "format": {
                     "type": "number-plain",
@@ -575,8 +587,8 @@
                   "datasetName": "ds_metrics",
                   "fields": [
                     {
-                      "name": "measure(Breaches to review)",
-                      "expression": "MEASURE(`Breaches to review`)"
+                      "name": "sum(breaches_to_review)",
+                      "expression": "SUM(`breaches_to_review`)"
                     }
                   ],
                   "disaggregated": false
@@ -588,7 +600,7 @@
               "widgetType": "counter",
               "encodings": {
                 "value": {
-                  "fieldName": "measure(Breaches to review)",
+                  "fieldName": "sum(breaches_to_review)",
                   "displayName": "To review",
                   "format": {
                     "type": "number-plain",
@@ -622,8 +634,8 @@
                   "datasetName": "ds_metrics",
                   "fields": [
                     {
-                      "name": "measure(Value missing)",
-                      "expression": "MEASURE(`Value missing`)"
+                      "name": "sum(value_missing)",
+                      "expression": "SUM(`value_missing`)"
                     }
                   ],
                   "disaggregated": false
@@ -635,7 +647,7 @@
               "widgetType": "counter",
               "encodings": {
                 "value": {
-                  "fieldName": "measure(Value missing)",
+                  "fieldName": "sum(value_missing)",
                   "displayName": "Value missing",
                   "format": {
                     "type": "number-plain",
@@ -669,8 +681,8 @@
                   "datasetName": "ds_metrics",
                   "fields": [
                     {
-                      "name": "measure(Compliance rate)",
-                      "expression": "MEASURE(`Compliance rate`)"
+                      "name": "compliance_rate",
+                      "expression": "SUM(`compliant`) / NULLIF(SUM(`elements_checked`) - SUM(`value_missing`), 0)"
                     }
                   ],
                   "disaggregated": false
@@ -682,7 +694,7 @@
               "widgetType": "counter",
               "encodings": {
                 "value": {
-                  "fieldName": "measure(Compliance rate)",
+                  "fieldName": "compliance_rate",
                   "displayName": "Compliance rate (where measured)",
                   "format": {
                     "type": "number-percent",

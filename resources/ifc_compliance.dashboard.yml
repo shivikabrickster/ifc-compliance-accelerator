@@ -1,4 +1,5 @@
-# AI/BI dashboard. SQL datasets take their catalog and schema from dataset_catalog / dataset_schema.
+# AI/BI dashboard. Every dataset is a SQL query (ds_metrics reads the metric view with MEASURE()),
+# so all of them take their catalog and schema from dataset_catalog / dataset_schema.
 resources:
   dashboards:
     ifc_compliance_dashboard:

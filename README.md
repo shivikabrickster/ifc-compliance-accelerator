@@ -168,7 +168,7 @@ Builds 3D bounding boxes of railings and `RC KERB` slabs with the `ifcopenshell`
 | One run at a time with queueing, so runs never write the same tables concurrently | `max_concurrent_runs: 1`, `queue` |
 | Event-driven runs: file-arrival trigger on `corenet/` only | `trigger.file_arrival` |
 | Task-specific AI Functions with typed output and confidence scores, plus a human approval gate | `01_build_rule_library.py` |
-| Governed measures defined once in a metric view, shared by the dashboard and Genie | `02_check_submission.py` |
+| Governed measures defined once in a metric view, shared by the dashboard and Genie; every dashboard dataset follows the bundle's catalog and schema | `02_check_submission.py`, `resources/ifc_compliance.dashboard.yml` |
 | Unit tests that run locally without a workspace | `tests/` |
 
 ## Testing
@@ -185,7 +185,6 @@ The tests build a small IFC model in memory and run the notebook's property pars
 
 ## Known limitations
 
-- **Dashboard metric view:** the dataset `ds_metrics` names the metric view in full (`main.ifc_compliance.cx_gold_compliance_metrics`). If you deploy to another catalog or schema, update `asset_name` in `src/dashboards/ifc_compliance.lvdash.json`. The other datasets take catalog and schema from the bundle.
 - **Dashboard Genie link:** the dashboard file holds no workspace IDs. To make the dashboard's "Ask Genie" use the bundle's Genie Agent, select it in the dashboard settings after the first deploy.
 - **Serverless environment version** `3` is the version this sample was tested on (supported until June 2028). Newer versions exist; test before moving to one.
 - **Settings, not rules:** `KERB_RAIL_REVIEW_MM` (300 mm) and `MIN_CONFIDENCE` (0.8) in `01_build_rule_library.py` are sample settings, not values from the Approved Document. Review them with the rule owner.
