@@ -1,8 +1,7 @@
 # IFC compliance accelerator for CORENET X submissions
 
 > **Disclaimer: sample code, not production-ready.**
-> These resources are provided as-is for guidance and educational purposes. They are not official Databricks tools or supported products. Databricks support doesn't cover this content.
-> This repository is a reference implementation for learning and evaluation. It is provided as is, without warranty or support. It has not been hardened, load-tested or security-reviewed for production use. Test it thoroughly in a non-production workspace, with your own data, security, governance and review processes, before deploying anything based on it to production. AI-extracted rules are drafts: a qualified person must review and approve every rule before results are relied on. Results do not replace a regulatory plan check.
+> This is not an official Databricks product and is not covered by Databricks support. This repository is a reference implementation for learning and evaluation. It is provided as is, without warranty or support. It has not been hardened, load-tested or security-reviewed for production use. Test it thoroughly in a non-production workspace, with your own data, security, governance and review processes, before deploying anything based on it to production. AI-extracted rules are drafts: a qualified person must review and approve every rule before results are relied on. Results do not replace a regulatory plan check.
 
 Checks building information models (IFC4, IFC+SG) in a CORENET X submission against building-code rules on Databricks, with trace-back from every finding to the IFC element (GlobalId).
 
