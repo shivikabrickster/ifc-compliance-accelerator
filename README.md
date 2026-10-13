@@ -31,6 +31,11 @@ databricks bundle deploy   -t dev -p <profile> --var warehouse_id=<sql-warehouse
 # 3. Upload documents and a submission to the landing Volume (see "Data you supply")
 # 4. Run the job
 databricks bundle run ifc_compliance_job -t dev -p <profile>
+
+# 5. Add the Genie Agent: it needs the tables from the first run.
+#    Uncomment "- resources/genie/*.yml" under include: in databricks.yml, then deploy again
+databricks bundle deploy -t dev -p <profile> --var warehouse_id=<sql-warehouse-id> \
+  --var catalog=<catalog> --var schema=<existing-schema>
 ```
 
 Production deploys use `-t prod`. The jobs run as the service principal, and files deploy to that principal's own workspace folder. Run production deploys from CI/CD authenticated as the same service principal, so the deploying identity is the one granted `CAN_MANAGE`:
@@ -64,7 +69,7 @@ resources/
   kerb_check.job.yml               Optional job: 03 railings on kerbs
   landing.volume.yml               Managed landing Volume
   ifc_compliance.dashboard.yml     AI/BI dashboard
-  ifc_compliance.genie.yml         Genie Agent (table names from bundle variables)
+  genie/ifc_compliance.genie.yml   Genie Agent (table names from bundle variables); enabled after the first run
 src/
   notebooks/
     01_build_rule_library.py       Approved Document -> clauses -> AI-paired, reviewed rules
@@ -100,8 +105,10 @@ The two reference documents are not redistributed here. Each owner publishes and
 | `manifest.json` | Manifest fields the pipeline reads. It lists the sample model, one model that was not received (to show the linkage check) and one agency document. |
 
 ```bash
-# Regenerate (optional) and upload the sample
+# Regenerate (optional) and upload the sample (create the folders once)
 uv run python fixtures/generate_sample_data.py fixtures/sample
+databricks fs mkdir dbfs:/Volumes/<catalog>/<schema>/<volume>/corenet -p <profile>
+databricks fs mkdir dbfs:/Volumes/<catalog>/<schema>/<volume>/rulebook -p <profile>
 databricks fs cp fixtures/sample/ dbfs:/Volumes/<catalog>/<schema>/<volume>/corenet/ --recursive -p <profile>
 ```
 
@@ -165,6 +172,9 @@ Builds 3D bounding boxes of railings and `RC KERB` slabs with the `ifcopenshell`
 | Unit tests that run locally without a workspace | `tests/` |
 
 ## Testing
+
+This sample was deployed to a development workspace with `databricks bundle deploy -t dev` and run end to end on the synthetic sample. The rules, Gold results, metric view, kerb check, dashboard datasets and Genie Agent all returned the expected values. Repeat this in your own non-production workspace before relying on it.
+
 
 ```bash
 uv sync --group dev

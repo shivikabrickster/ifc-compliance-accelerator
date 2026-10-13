@@ -10,6 +10,9 @@ bundle:
 
 include:
   - resources/*.yml
+  # The Genie Agent can only be created once its tables exist. After the first successful run of
+  # ifc_compliance_job, uncomment the next line and deploy again.
+  # - resources/genie/*.yml
 
 variables:
   catalog:
