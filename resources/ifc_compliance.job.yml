@@ -13,7 +13,7 @@ resources:
 
       trigger:
         file_arrival:
-          url: /Volumes/${var.catalog}/${var.schema}/${resources.volumes.landing.name}/corenet/
+          url: /Volumes/${var.catalog}/${var.schema}/${var.volume_name}/corenet/
 
       # email_notifications:
       #   on_failure:
@@ -25,7 +25,7 @@ resources:
         - name: schema
           default: ${var.schema}
         - name: volume
-          default: ${resources.volumes.landing.name}
+          default: ${var.volume_name}
         - name: clauses_in_scope
           default: ${var.clauses_in_scope}
         - name: sample_auto_approve

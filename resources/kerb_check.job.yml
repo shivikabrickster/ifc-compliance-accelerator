@@ -14,7 +14,7 @@ resources:
         - name: schema
           default: ${var.schema}
         - name: volume
-          default: ${resources.volumes.landing.name}
+          default: ${var.volume_name}
         - name: tolerance_mm
           default: "20"
 

@@ -33,7 +33,7 @@ databricks bundle deploy   -t dev -p <profile> --var warehouse_id=<sql-warehouse
 databricks bundle run ifc_compliance_job -t dev -p <profile>
 ```
 
-Production deploys use `-t prod`, which runs the jobs as a service principal:
+Production deploys use `-t prod`. The jobs run as the service principal, and files deploy to that principal's own workspace folder. Run production deploys from CI/CD authenticated as the same service principal, so the deploying identity is the one granted `CAN_MANAGE`:
 
 ```bash
 databricks bundle deploy -t prod -p <profile> \
@@ -155,7 +155,7 @@ Builds 3D bounding boxes of railings and `RC KERB` slabs with the `ifcopenshell`
 |---|---|
 | Infrastructure as code with Declarative Automation Bundles; `dev` (development mode) and `prod` (production mode) targets | `databricks.yml`, `resources/` |
 | No hard-coded workspace values: catalog, schema, Volume, warehouse and principal are variables or job parameters | `databricks.yml`, notebook widgets |
-| Production runs as a service principal, deployed to a shared root path from the `main` branch | `targets.prod` |
+| Production runs as a service principal, deployed to that principal's own folder from the `main` branch | `targets.prod` |
 | Unity Catalog for all data: managed Volume, Delta tables with primary keys and comments, metric view | `resources/landing.volume.yml`, notebooks |
 | Serverless jobs with a pinned environment (`ifcopenshell==0.9.0`) | `resources/*.job.yml` |
 | One run at a time with queueing, so runs never write the same tables concurrently | `max_concurrent_runs: 1`, `queue` |
