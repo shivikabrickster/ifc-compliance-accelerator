@@ -1,11 +1,9 @@
 """Unit test for the IFC property parse in 02_check_submission, on a small IFC model built in memory."""
+
 import ifcopenshell
 import ifcopenshell.api
 import pandas as pd
-
 from conftest import load_definitions
-
-
 
 
 def build_ifc(path):
@@ -19,8 +17,7 @@ def build_ifc(path):
     ifcopenshell.api.run("aggregate.assign_object", f, relating_object=project, products=[site])
     ifcopenshell.api.run("aggregate.assign_object", f, relating_object=site, products=[building])
     ifcopenshell.api.run("aggregate.assign_object", f, relating_object=building, products=[storey])
-    rail = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcRailing", name="Railing:Balcony:1",
-                                predefined_type="GUARDRAIL")
+    rail = ifcopenshell.api.run("root.create_entity", f, ifc_class="IfcRailing", name="Railing:Balcony:1", predefined_type="GUARDRAIL")
     ifcopenshell.api.run("spatial.assign_container", f, relating_structure=storey, products=[rail])
     pset = ifcopenshell.api.run("pset.add_pset", f, product=rail, name="SGPset_RailingDimension")
     ifcopenshell.api.run("pset.edit_pset", f, pset=pset, properties={"Height": 1100.0})
@@ -45,5 +42,5 @@ def test_parse_reads_regulatory_property_with_storey_and_building(tmp_path):
     assert r.ifc_project_ref == "TEST-PROJECT"
     assert r.predefined_type == "GUARDRAIL"
     assert r.value_num == 1100.0
-    assert r.unit_to_mm == 1.0          # model in millimetres
+    assert r.unit_to_mm == 1.0  # model in millimetres
     assert list(rows.columns) == ns["COLS"]

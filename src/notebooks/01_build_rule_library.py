@@ -14,9 +14,12 @@
 
 # COMMAND ----------
 # Flow of this notebook (diagram stored in the repo under docs/images).
-import base64, os
+import base64
+import os
+
 try:
-    _img = base64.b64encode(open(os.path.join(os.getcwd(), "../../docs/images/rule-library-flow.png"), "rb").read()).decode()
+    with open(os.path.join(os.getcwd(), "../../docs/images/rule-library-flow.png"), "rb") as _f:
+        _img = base64.b64encode(_f.read()).decode()
     displayHTML(f'<img src="data:image/png;base64,{_img}" style="max-width:100%">')
 except FileNotFoundError:
     print("Flow diagram: docs/images/rule-library-flow.png in the repo.")
@@ -26,7 +29,9 @@ except FileNotFoundError:
 dbutils.widgets.text("catalog", "main", "Catalog")
 dbutils.widgets.text("schema", "ifc_compliance", "Schema")
 dbutils.widgets.text("volume", "landing", "Volume")
-CATALOG = dbutils.widgets.get("catalog"); SCHEMA = dbutils.widgets.get("schema"); VOLUME = dbutils.widgets.get("volume")
+CATALOG = dbutils.widgets.get("catalog")
+SCHEMA = dbutils.widgets.get("schema")
+VOLUME = dbutils.widgets.get("volume")
 dbutils.widgets.text("rulebook_file", "approved-document-v7.08.pdf", "Approved Document PDF (in rulebook/)")
 dbutils.widgets.text("mapping_file", "ifcsg-industry-mapping-09-2026.xlsx", "IFC+SG mapping workbook (in rulebook/)")
 dbutils.widgets.text("clauses_in_scope", "H.3.2.1,E.3.4.2,E.3.6.2", "Clauses in scope (comma-separated)")
@@ -49,7 +54,8 @@ KERB_RAIL_REVIEW_MM = 300.0
 MIN_CONFIDENCE = 0.8
 
 print("clauses in scope:", CLAUSES_IN_SCOPE)
-spark.sql(f"USE CATALOG `{CATALOG}`"); spark.sql(f"USE SCHEMA `{SCHEMA}`")
+spark.sql(f"USE CATALOG `{CATALOG}`")
+spark.sql(f"USE SCHEMA `{SCHEMA}`")
 
 # COMMAND ----------
 # MAGIC %md ## Bronze: parse the Approved Document
@@ -59,9 +65,13 @@ spark.sql(f"USE CATALOG `{CATALOG}`"); spark.sql(f"USE SCHEMA `{SCHEMA}`")
 # Parse the PDF once; later runs reuse the stored result. A new file, or a changed file with the same
 # name (newer modification time), is parsed again.
 current = spark.read.format("binaryFile").load(RULEBOOK).select("modificationTime").first()["modificationTime"]
-already = spark.catalog.tableExists("cx_bronze_rule_documents") and spark.sql(f"""
+already = (
+    spark.catalog.tableExists("cx_bronze_rule_documents")
+    and spark.sql(f"""
     SELECT 1 FROM cx_bronze_rule_documents
-    WHERE path LIKE '%{RULEBOOK.split('/')[-1]}' AND file_modified_at = '{current}'""").count() > 0
+    WHERE path LIKE '%{RULEBOOK.split("/")[-1]}' AND file_modified_at = '{current}'""").count()
+    > 0
+)
 if already:
     print("using the stored parse in cx_bronze_rule_documents")
 else:
@@ -75,10 +85,12 @@ else:
     print("parsed", RULEBOOK)
 
 # What was parsed.
-display(spark.sql("""SELECT file_name, parsed_at,
+display(
+    spark.sql("""SELECT file_name, parsed_at,
   array_size(cast(parsed:document.pages AS ARRAY<VARIANT>)) AS pages,
   array_size(cast(parsed:document.elements AS ARRAY<VARIANT>)) AS elements
-  FROM cx_bronze_rule_documents"""))
+  FROM cx_bronze_rule_documents""")
+)
 
 # COMMAND ----------
 # MAGIC %md ## Silver: one row per clause, verbatim text and page
@@ -105,26 +117,33 @@ print("document version read from the PDF:", doc_version)
 clause_start = re.compile(r"(?m)^([A-P]\.\d+(?:\.\d+)*[A-Z]?(?:\.\d+)?)\s+(?=\S)")
 rows, seen = [], set()
 for r in elements:
-    if r.type != "text" or not r.content:          # skip tables (amendment history), figures, headers
+    if r.type != "text" or not r.content:  # skip tables (amendment history), figures, headers
         continue
     hits = list(clause_start.finditer(r.content))
     for i, h in enumerate(hits):
         end = hits[i + 1].start() if i + 1 < len(hits) else len(r.content)
         ref = h.group(1)
-        if ref in seen:                             # keep the first (body) occurrence of each clause
+        if ref in seen:  # keep the first (body) occurrence of each clause
             continue
         seen.add(ref)
-        rows.append((r.file_name, doc_version, ref, r.page, r.content[h.start():end].strip()))
+        rows.append((r.file_name, doc_version, ref, r.page, r.content[h.start() : end].strip()))
 
 # Save the clause table.
-spark.createDataFrame(rows, "doc_file string, doc_version string, clause_ref string, page int, clause_text string") \
-     .write.mode("overwrite").option("overwriteSchema", "true").saveAsTable("cx_silver_clauses")
-spark.sql("COMMENT ON TABLE cx_silver_clauses IS 'Silver: one row per Approved Document clause, verbatim text and page, parsed from the PDF.'")
+spark.createDataFrame(rows, "doc_file string, doc_version string, clause_ref string, page int, clause_text string").write.mode(
+    "overwrite"
+).option("overwriteSchema", "true").saveAsTable("cx_silver_clauses")
+spark.sql(
+    "COMMENT ON TABLE cx_silver_clauses IS 'Silver: one row per Approved Document clause, verbatim text and page, parsed from the PDF.'"
+)
 print("clauses:", len(rows))
 
 # The clauses in scope.
 spark.createDataFrame([(c,) for c in CLAUSES_IN_SCOPE], "clause_ref string").createOrReplaceTempView("scope_refs")
-display(spark.sql("SELECT clause_ref, page, clause_text FROM cx_silver_clauses WHERE clause_ref IN (SELECT clause_ref FROM scope_refs) ORDER BY clause_ref"))
+display(
+    spark.sql(
+        "SELECT clause_ref, page, clause_text FROM cx_silver_clauses WHERE clause_ref IN (SELECT clause_ref FROM scope_refs) ORDER BY clause_ref"
+    )
+)
 
 # COMMAND ----------
 # MAGIC %md ## Reference: the IFC+SG Excel Mapping File (which IFC property holds each value)
@@ -135,18 +154,18 @@ display(spark.sql("SELECT clause_ref, page, clause_text FROM cx_silver_clauses W
 from pyspark.sql import functions as F
 
 # Read the "CX Pilot Mapping" sheet with the built-in Excel reader.
-raw = (spark.read.format("excel")
-       .option("headerRows", 1)
-       .option("dataAddress", "CX Pilot Mapping")
-       .load(MAPPING_XLSX))
+raw = spark.read.format("excel").option("headerRows", 1).option("dataAddress", "CX Pilot Mapping").load(MAPPING_XLSX)
+
 
 # Pick columns by name prefix (some headers contain line breaks).
 def col_starting(prefix):
     name = next(c for c in raw.columns if " ".join(c.split()).startswith(prefix))
     return F.col(f"`{name}`")
 
+
 # Keep property rows only (component heading rows are left out).
-mapping = (raw.select(
+mapping = (
+    raw.select(
         col_starting("S/N").cast("int").alias("mapping_sn"),
         col_starting("Agency").alias("agency"),
         col_starting("Identified Component").alias("component"),
@@ -156,14 +175,22 @@ mapping = (raw.select(
         col_starting("Property Set").alias("property_set"),
         col_starting("Property Name").alias("property_name"),
         col_starting("Property Type").alias("property_type"),
-        col_starting("Property Unit").alias("property_unit"))
+        col_starting("Property Unit").alias("property_unit"),
+    )
     .where("mapping_sn IS NOT NULL AND NOT coalesce(property_set, '') LIKE 'Please%'")
-    .withColumn("source_path", F.lit(MAPPING_XLSX)))
+    .withColumn("source_path", F.lit(MAPPING_XLSX))
+)
 
 mapping.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable("cx_ref_ifcsg_mapping")
-spark.sql("COMMENT ON TABLE cx_ref_ifcsg_mapping IS 'Reference: IFC+SG Excel Mapping File 09-2026, CX Pilot Mapping sheet, as published on the CORENET X website.'")
+spark.sql(
+    "COMMENT ON TABLE cx_ref_ifcsg_mapping IS 'Reference: IFC+SG Excel Mapping File 09-2026, CX Pilot Mapping sheet, as published on the CORENET X website.'"
+)
 print("mapping rows:", spark.table("cx_ref_ifcsg_mapping").count())
-display(spark.sql("SELECT mapping_sn, agency, component, parameter, ifc_entity, property_set, property_name, property_unit FROM cx_ref_ifcsg_mapping WHERE component IN ('Railing','Staircase') AND property_type = 'Length' ORDER BY mapping_sn"))
+display(
+    spark.sql(
+        "SELECT mapping_sn, agency, component, parameter, ifc_entity, property_set, property_name, property_unit FROM cx_ref_ifcsg_mapping WHERE component IN ('Railing','Staircase') AND property_type = 'Length' ORDER BY mapping_sn"
+    )
+)
 
 # COMMAND ----------
 # MAGIC %md ## Reference: pair each in-scope clause with the mapping row that holds its value
@@ -174,28 +201,43 @@ display(spark.sql("SELECT mapping_sn, agency, component, parameter, ifc_entity, 
 import json
 
 # Choices: every length property in the mapping file.
-choices = [f"{r.mapping_sn} | {r.agency} | {r.component} | {r.parameter} | {r.ifc_entity}"
-           for r in spark.sql("SELECT * FROM cx_ref_ifcsg_mapping WHERE property_type = 'Length' ORDER BY mapping_sn").collect()]
+choices = [
+    f"{r.mapping_sn} | {r.agency} | {r.component} | {r.parameter} | {r.ifc_entity}"
+    for r in spark.sql("SELECT * FROM cx_ref_ifcsg_mapping WHERE property_type = 'Length' ORDER BY mapping_sn").collect()
+]
 
 # Typed schema: the mapping row is an enum, so the answer is always a real row.
-PAIR_SCHEMA = json.dumps({
-    "mapping_row": {"type": "enum", "labels": choices,
-                    "description": "The single IFC+SG mapping row (S/N | agency | component | parameter | IFC entity) that stores "
-                                   "the exact quantity this clause sets a limit on. Match the quantity, not the wording: the depth "
-                                   "of a stair step is called 'tread width' in the building code and 'Tread Length' in the mapping; "
-                                   "a barrier's or handrail's height is the railing Height."},
-    "railing_role": {"type": "enum", "labels": ["guardrail", "handrail", "not a railing"],
-                     "description": "guardrail if the clause is about a safety barrier, handrail if about a handrail, otherwise not a railing."},
-    "rule_name": {"type": "string", "description": "A short plain-English name for the rule."}})
+PAIR_SCHEMA = json.dumps(
+    {
+        "mapping_row": {
+            "type": "enum",
+            "labels": choices,
+            "description": "The single IFC+SG mapping row (S/N | agency | component | parameter | IFC entity) that stores "
+            "the exact quantity this clause sets a limit on. Match the quantity, not the wording: the depth "
+            "of a stair step is called 'tread width' in the building code and 'Tread Length' in the mapping; "
+            "a barrier's or handrail's height is the railing Height.",
+        },
+        "railing_role": {
+            "type": "enum",
+            "labels": ["guardrail", "handrail", "not a railing"],
+            "description": "guardrail if the clause is about a safety barrier, handrail if about a handrail, otherwise not a railing.",
+        },
+        "rule_name": {"type": "string", "description": "A short plain-English name for the rule."},
+    }
+)
 PAIR_INSTRUCTIONS = "The text is a clause from the Singapore building code (the Approved Document). Pick the mapping row for the quantity the clause limits."
 
 # Clauses in scope, numbered R1, R2, ...
-scope = spark.createDataFrame([(f"R{i+1}", c) for i, c in enumerate(CLAUSES_IN_SCOPE)], "rule_id string, clause_ref string")
+scope = spark.createDataFrame([(f"R{i + 1}", c) for i, c in enumerate(CLAUSES_IN_SCOPE)], "rule_id string, clause_ref string")
 scope.createOrReplaceTempView("clauses_in_scope")
 
 # Guard: each clause must exist in the Approved Document.
-unknown = [r.clause_ref for r in spark.sql(
-    "SELECT s.clause_ref FROM clauses_in_scope s LEFT ANTI JOIN cx_silver_clauses c ON c.clause_ref = s.clause_ref").collect()]
+unknown = [
+    r.clause_ref
+    for r in spark.sql(
+        "SELECT s.clause_ref FROM clauses_in_scope s LEFT ANTI JOIN cx_silver_clauses c ON c.clause_ref = s.clause_ref"
+    ).collect()
+]
 assert not unknown, f"Clause numbers not found in the Approved Document: {unknown}"
 
 spark.sql("""
@@ -211,7 +253,8 @@ CREATE OR REPLACE TABLE cx_ref_clause_mapping (
 ) COMMENT 'Reference: each in-scope clause paired with the IFC+SG mapping row that holds its value.'""")
 
 # Pair each clause; the S/N of the chosen row is the join key.
-spark.sql(f"""
+spark.sql(
+    f"""
 INSERT INTO cx_ref_clause_mapping
 WITH p AS (
   SELECT s.rule_id, s.clause_ref,
@@ -242,10 +285,13 @@ SELECT x.rule_id, x.clause_ref, x.rule_name,
        'ai_extract (version 2.1, precision mode) over the clause text and the mapping-file rows',
        x.pairing_confidence, 'draft: pending policy review'
 FROM x LEFT JOIN cx_ref_ifcsg_mapping m ON m.mapping_sn = x.mapping_sn""",
-          args={"schema": PAIR_SCHEMA, "instr": PAIR_INSTRUCTIONS})
+    args={"schema": PAIR_SCHEMA, "instr": PAIR_INSTRUCTIONS},
+)
 
-display(spark.sql("""SELECT rule_id, clause_ref, rule_name, element_type, ifc_class, railing_role, source_pset,
-                            property_name, pairing_confidence, mapping_source FROM cx_ref_clause_mapping ORDER BY rule_id"""))
+display(
+    spark.sql("""SELECT rule_id, clause_ref, rule_name, element_type, ifc_class, railing_role, source_pset,
+                            property_name, pairing_confidence, mapping_source FROM cx_ref_clause_mapping ORDER BY rule_id""")
+)
 
 # Guard: each clause must be paired.
 unpaired = spark.sql("SELECT rule_id, clause_ref FROM cx_ref_clause_mapping WHERE ifc_class IS NULL OR property_name IS NULL").collect()
@@ -266,14 +312,29 @@ assert not unpaired, f"No mapping row found for: {[(u.rule_id, u.clause_ref) for
 
 # COMMAND ----------
 # Typed schema: numbers for the limits, text for the conditions.
-LIMIT_SCHEMA = json.dumps({
-    "min_mm": {"type": "number", "description": "Minimum allowed value in millimetres for the general case (the case that applies "
-                                                "to buildings in general). Leave empty if the clause sets no minimum."},
-    "max_mm": {"type": "number", "description": "Maximum allowed value in millimetres for the general case. Leave empty if the clause sets no maximum."},
-    "measured_from": {"type": "string", "description": "Where or how the value is measured, as stated in the clause (for example "
-                                                       "'above the pitch line'). Leave empty if the clause does not say."},
-    "other_cases": {"type": "string", "description": "Every other case or exception with its own value (for example a different limit "
-                                                     "for a building type). Leave empty if none."}})
+LIMIT_SCHEMA = json.dumps(
+    {
+        "min_mm": {
+            "type": "number",
+            "description": "Minimum allowed value in millimetres for the general case (the case that applies "
+            "to buildings in general). Leave empty if the clause sets no minimum.",
+        },
+        "max_mm": {
+            "type": "number",
+            "description": "Maximum allowed value in millimetres for the general case. Leave empty if the clause sets no maximum.",
+        },
+        "measured_from": {
+            "type": "string",
+            "description": "Where or how the value is measured, as stated in the clause (for example "
+            "'above the pitch line'). Leave empty if the clause does not say.",
+        },
+        "other_cases": {
+            "type": "string",
+            "description": "Every other case or exception with its own value (for example a different limit "
+            "for a building type). Leave empty if none.",
+        },
+    }
+)
 LIMIT_INSTRUCTIONS = "The text is a clause from the Singapore building code (the Approved Document). Convert metres to millimetres."
 
 # The rule library table.
@@ -301,7 +362,8 @@ CREATE OR REPLACE TABLE cx_ref_rules (
   CONSTRAINT cx_ref_rules_pk PRIMARY KEY (rule_id)
 ) COMMENT 'Reference: IFC compliance rule library. Limits extracted from the Approved Document; draft until approved by a policy reviewer.'""")
 
-spark.sql(f"""
+spark.sql(
+    f"""
 INSERT INTO cx_ref_rules
 WITH x AS (
   SELECT m.*, c.doc_version, c.clause_text, c.page,
@@ -323,11 +385,15 @@ SELECT rule_id, clause_ref, rule_name, element_type, ifc_class, railing_role, so
        least(coalesce(lim:response.min_mm.confidence_score::DOUBLE, 1.0),
              coalesce(lim:response.max_mm.confidence_score::DOUBLE, 1.0)),
        'draft: pending policy review', false, CAST(NULL AS STRING), CAST(NULL AS TIMESTAMP)
-FROM x""", args={"schema": LIMIT_SCHEMA, "instr": LIMIT_INSTRUCTIONS}).collect()
+FROM x""",
+    args={"schema": LIMIT_SCHEMA, "instr": LIMIT_INSTRUCTIONS},
+).collect()
 
 # The draft rules, before review.
-display(spark.sql("""SELECT rule_id, clause_ref, rule_name, min_mm, max_mm, limit_confidence, review_status,
-                            clause_condition, source_page FROM cx_ref_rules ORDER BY rule_id"""))
+display(
+    spark.sql("""SELECT rule_id, clause_ref, rule_name, min_mm, max_mm, limit_confidence, review_status,
+                            clause_condition, source_page FROM cx_ref_rules ORDER BY rule_id""")
+)
 
 # COMMAND ----------
 # MAGIC %md ## Review: record the policy reviewer's decisions
@@ -391,13 +457,16 @@ WHEN MATCHED THEN UPDATE SET
   r.clause_condition = coalesce(d.approved_condition, r.clause_condition)""")
 
 # The rule library, with each rule's review status.
-display(spark.sql("""SELECT rule_id, clause_ref, review_status, is_active, min_mm, max_mm, limit_confidence, reviewer,
+display(
+    spark.sql("""SELECT rule_id, clause_ref, review_status, is_active, min_mm, max_mm, limit_confidence, reviewer,
                             source_page, doc_version, clause_condition, clause_text, source_path, mapping_source
-                     FROM cx_ref_rules ORDER BY rule_id"""))
+                     FROM cx_ref_rules ORDER BY rule_id""")
+)
 
 # Guard: each rule must have a limit, and at least one rule must be approved for the pipeline to run.
 missing = spark.sql("""SELECT m.rule_id FROM cx_ref_clause_mapping m LEFT JOIN cx_ref_rules r USING (rule_id)
                        WHERE r.rule_id IS NULL OR (r.min_mm IS NULL AND r.max_mm IS NULL)""").collect()
 assert not missing, f"No limit extracted for: {[b.rule_id for b in missing]}"
-assert spark.sql("SELECT 1 FROM cx_ref_rules WHERE is_active").count() > 0, \
+assert spark.sql("SELECT 1 FROM cx_ref_rules WHERE is_active").count() > 0, (
     "No approved rules yet: record decisions in cx_ref_rule_reviews, then re-run."
+)

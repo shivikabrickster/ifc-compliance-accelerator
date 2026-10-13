@@ -1,5 +1,6 @@
 """Configuration checks that run without a workspace: portability of the dashboard and Genie Agent,
 job parameters wired to notebook widgets, and no workspace-specific values in the repository."""
+
 import json
 import re
 from pathlib import Path
@@ -48,8 +49,11 @@ def test_genie_tables_use_bundle_variables_and_are_sorted():
 
 
 def test_genie_ids_are_unique_32_hex():
-    items = SPACE["config"].get("sample_questions", []) + SPACE["instructions"].get("example_question_sqls", []) \
+    items = (
+        SPACE["config"].get("sample_questions", [])
+        + SPACE["instructions"].get("example_question_sqls", [])
         + SPACE["instructions"].get("text_instructions", [])
+    )
     ids = [i["id"] for i in items]
     assert len(ids) == len(set(ids))
     assert all(re.fullmatch(r"[0-9a-f]{32}", i) for i in ids)
@@ -70,8 +74,10 @@ def test_every_job_parameter_is_read_by_a_notebook(job_file):
 
 
 def test_no_workspace_specific_values_in_repo():
-    pattern = re.compile(r"https://[\w.-]+\.(cloud\.databricks\.com|azuredatabricks\.net|gcp\.databricks\.com)"
-                         r"|/Workspace/Users/[^$<\s]+@|dapi[0-9a-f]{16,}")
+    pattern = re.compile(
+        r"https://[\w.-]+\.(cloud\.databricks\.com|azuredatabricks\.net|gcp\.databricks\.com)"
+        r"|/Workspace/Users/[^$<\s]+@|dapi[0-9a-f]{16,}"
+    )
     hits = []
     for p in ROOT.rglob("*"):
         if p.is_file() and ".git" not in p.parts and p.suffix in {".py", ".yml", ".yaml", ".json", ".md", ".toml", ".mmd"}:

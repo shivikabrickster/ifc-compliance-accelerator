@@ -1,7 +1,7 @@
 # IFC compliance accelerator for CORENET X submissions
 
 > **Disclaimer: sample code, not production-ready.**
-> This is not an official Databricks product and is not covered by Databricks support.
+> These resources are provided as-is for guidance and educational purposes. They are not official Databricks tools or supported products. Databricks support doesn't cover this content.
 > This repository is a reference implementation for learning and evaluation. It is provided as is, without warranty or support. It has not been hardened, load-tested or security-reviewed for production use. Test it thoroughly in a non-production workspace, with your own data, security, governance and review processes, before deploying anything based on it to production. AI-extracted rules are drafts: a qualified person must review and approve every rule before results are relied on. Results do not replace a regulatory plan check.
 
 Checks building information models (IFC4, IFC+SG) in a CORENET X submission against building-code rules on Databricks, with trace-back from every finding to the IFC element (GlobalId).
@@ -164,12 +164,12 @@ Builds 3D bounding boxes of railings and `RC KERB` slabs with the `ifcopenshell`
 | No hard-coded workspace values: catalog, schema, Volume, warehouse and principal are variables or job parameters | `databricks.yml`, notebook widgets |
 | Production runs as a service principal, deployed to that principal's own folder from the `main` branch | `targets.prod` |
 | Unity Catalog for all data: managed Volume, Delta tables with primary keys and comments, metric view | `resources/landing.volume.yml`, notebooks |
-| Serverless jobs with a pinned environment (`ifcopenshell==0.9.0`) | `resources/*.job.yml` |
+| Serverless jobs on the latest serverless environment (version 6), with a pinned dependency (`ifcopenshell==0.9.0`) | `resources/*.job.yml` |
 | One run at a time with queueing, so runs never write the same tables concurrently | `max_concurrent_runs: 1`, `queue` |
 | Event-driven runs: file-arrival trigger on `corenet/` only | `trigger.file_arrival` |
 | Task-specific AI Functions with typed output and confidence scores, plus a human approval gate | `01_build_rule_library.py` |
 | Governed measures defined once in a metric view, shared by the dashboard and Genie; every dashboard dataset follows the bundle's catalog and schema | `02_check_submission.py`, `resources/ifc_compliance.dashboard.yml` |
-| Unit tests that run locally without a workspace | `tests/` |
+| Unit and configuration tests, run in CI on every push; PEP 8 lint with ruff | `tests/`, `.github/workflows/tests.yml`, `pyproject.toml` |
 
 ## Testing
 
@@ -178,7 +178,8 @@ This sample was deployed to a development workspace with `databricks bundle depl
 
 ```bash
 uv sync --group dev
-uv run pytest
+uv run pytest          # tests (also run by GitHub Actions on every push)
+uv run ruff check .    # lint
 ```
 
 Run them before every deploy (and in CI). They need no workspace:
@@ -194,9 +195,28 @@ Before production, add integration tests on a non-production workspace: deploy w
 ## Known limitations
 
 - **Dashboard Genie link:** the dashboard file holds no workspace IDs. To make the dashboard's "Ask Genie" use the bundle's Genie Agent, select it in the dashboard settings after the first deploy.
-- **Serverless environment version** `3` is the version this sample was tested on (supported until June 2028). Newer versions exist; test before moving to one.
 - **Settings, not rules:** `KERB_RAIL_REVIEW_MM` (300 mm) and `MIN_CONFIDENCE` (0.8) in `01_build_rule_library.py` are sample settings, not values from the Approved Document. Review them with the rule owner.
 - **Scope:** only property-based rules on single elements. Rules that compare elements (for example window area against room floor area) need relationship or geometry data that many IFC exports omit.
 - **File-arrival trigger:** without file events enabled on the storage, the watched location can hold up to 10,000 files ([file arrival triggers](https://docs.databricks.com/aws/en/jobs/file-arrival-triggers)). Archive processed submissions out of `corenet/`.
 - **Kerb check:** kerbs are found by the type name `RC KERB`, a modelling convention; adjust the filter in `03_check_railing_kerbs.py` to your models.
 - **Clause conditions** (building-use thresholds, exceptions) are recorded for the reviewer in `clause_condition`, not modelled as separate rules.
+
+## Getting help
+
+Databricks support doesn't cover this content. For questions or bugs, open an issue in this repository; the maintainers help on a best-effort basis.
+
+## License
+
+Copyright (2026) Databricks, Inc. The source in this repository is provided subject to the [Databricks License](https://databricks.com/db-license-source). All included or referenced third-party libraries are subject to their own licenses:
+
+| Library | License | Source |
+|---|---|---|
+| ifcopenshell | LGPL-3.0-or-later | [IfcOpenShell](https://github.com/IfcOpenShell/IfcOpenShell) |
+| pandas | BSD-3-Clause | [pandas](https://github.com/pandas-dev/pandas) |
+| numpy | BSD-3-Clause | [numpy](https://github.com/numpy/numpy) |
+| PyYAML (tests) | MIT | [PyYAML](https://github.com/yaml/pyyaml) |
+| pytest (tests) | MIT | [pytest](https://github.com/pytest-dev/pytest) |
+| ruff (development) | MIT | [ruff](https://github.com/astral-sh/ruff) |
+
+See [NOTICE](NOTICE) for how the synthetic sample data was generated.
+

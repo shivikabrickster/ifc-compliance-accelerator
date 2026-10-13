@@ -20,3 +20,12 @@ pythonpath = ["tests"]
 
 [tool.ruff]
 line-length = 140
+# Globals that Databricks notebooks provide at run time
+builtins = ["spark", "dbutils", "display", "displayHTML"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# Databricks notebooks import inside the cell that uses the library
+"src/notebooks/*" = ["E402", "E501"]  # E501: markdown tables in notebook cells

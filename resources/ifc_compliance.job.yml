@@ -46,6 +46,6 @@ resources:
       environments:
         - environment_key: ifc
           spec:
-            environment_version: "3"     # version the accelerator was tested on; test before moving to a newer one
+            environment_version: "6"     # latest serverless environment at the time of testing
             dependencies:
               - ifcopenshell==0.9.0

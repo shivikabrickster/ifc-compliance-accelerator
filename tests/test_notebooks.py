@@ -1,9 +1,9 @@
 """Static checks on the notebooks: valid Python, parameters instead of hard-coded workspace values."""
+
 import ast
 import re
 
 import pytest
-
 from conftest import NOTEBOOKS, notebook_code
 
 NOTEBOOK_FILES = sorted(p.name for p in NOTEBOOKS.glob("*.py"))

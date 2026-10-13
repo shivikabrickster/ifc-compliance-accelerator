@@ -17,9 +17,12 @@
 
 # COMMAND ----------
 # Flow of this notebook (diagram stored in the repo under docs/images).
-import base64, os
+import base64
+import os
+
 try:
-    _img = base64.b64encode(open(os.path.join(os.getcwd(), "../../docs/images/pipeline-flow.png"), "rb").read()).decode()
+    with open(os.path.join(os.getcwd(), "../../docs/images/pipeline-flow.png"), "rb") as _f:
+        _img = base64.b64encode(_f.read()).decode()
     displayHTML(f'<img src="data:image/png;base64,{_img}" style="max-width:100%">')
 except FileNotFoundError:
     print("Flow diagram: docs/images/pipeline-flow.png in the repo.")
@@ -55,9 +58,12 @@ dbutils.library.restartPython()
 dbutils.widgets.text("catalog", "main", "Catalog")
 dbutils.widgets.text("schema", "ifc_compliance", "Schema")
 dbutils.widgets.text("volume", "landing", "Volume")
-CATALOG = dbutils.widgets.get("catalog"); SCHEMA = dbutils.widgets.get("schema"); VOLUME = dbutils.widgets.get("volume")
-VOL = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}/corenet"    # where submissions land
-spark.sql(f"USE CATALOG `{CATALOG}`"); spark.sql(f"USE SCHEMA `{SCHEMA}`")
+CATALOG = dbutils.widgets.get("catalog")
+SCHEMA = dbutils.widgets.get("schema")
+VOLUME = dbutils.widgets.get("volume")
+VOL = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}/corenet"  # where submissions land
+spark.sql(f"USE CATALOG `{CATALOG}`")
+spark.sql(f"USE SCHEMA `{SCHEMA}`")
 
 # COMMAND ----------
 # MAGIC %md ## Bronze: register the submission's IFC models
@@ -69,17 +75,22 @@ from pyspark.sql import functions as F
 
 # binaryFile lists the Volume and returns path, size and modification time for each .ifc file.
 # The file contents column is not selected, so the models are not read at this step.
-bronze = (spark.read.format("binaryFile")
-          .option("pathGlobFilter", "*.ifc")
-          .load(VOL)
-          .select("path",
-                  F.element_at(F.split("path", "/"), -1).alias("file_name"),
-                  # Discipline from the CORENET X file name: -ARC- = Architectural, -STR- = Structural.
-                  F.when(F.col("path").contains("-ARC-"), "Architectural")
-                   .when(F.col("path").contains("-STR-"), "Structural")
-                   .otherwise("Other").alias("discipline"),
-                  F.col("length").alias("size_bytes"),
-                  F.col("modificationTime").alias("modified_at")))
+bronze = (
+    spark.read.format("binaryFile")
+    .option("pathGlobFilter", "*.ifc")
+    .load(VOL)
+    .select(
+        "path",
+        F.element_at(F.split("path", "/"), -1).alias("file_name"),
+        # Discipline from the CORENET X file name: -ARC- = Architectural, -STR- = Structural.
+        F.when(F.col("path").contains("-ARC-"), "Architectural")
+        .when(F.col("path").contains("-STR-"), "Structural")
+        .otherwise("Other")
+        .alias("discipline"),
+        F.col("length").alias("size_bytes"),
+        F.col("modificationTime").alias("modified_at"),
+    )
+)
 bronze.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable("cx_bronze_ifc_files")
 display(spark.table("cx_bronze_ifc_files"))
 
@@ -117,13 +128,16 @@ spark.sql(f"""
 print("manifest attachments:", spark.table("cx_silver_submission_files").count())
 
 # Submission header: what this package is (one row).
-display(spark.sql("""
+display(
+    spark.sql("""
   SELECT submission_seq, project_no, gateway, type_code, submission_date
-  FROM cx_bronze_manifest"""))
+  FROM cx_bronze_manifest""")
+)
 
 # File inventory routed by agency and submission section (who reviews what), with the
 # mix of file types in each section, e.g. "pdf 3, docx 1, xlsx 1" (most common first).
-display(spark.sql("""
+display(
+    spark.sql("""
   WITH t AS (
     SELECT agency, source_path AS section,
            lower(substring_index(file_name, '.', -1)) AS file_type, count(*) AS n
@@ -133,12 +147,15 @@ display(spark.sql("""
          array_join(transform(sort_array(collect_list(struct(-n AS k, file_type, n))),
                               x -> concat(x.file_type, ' ', x.n)), ', ') AS file_types
   FROM t
-  GROUP BY agency, section ORDER BY agency, files DESC"""))
+  GROUP BY agency, section ORDER BY agency, files DESC""")
+)
 
 # The BIM models: the only files the pipeline rule-checks (architectural model carries the clause values).
-display(spark.sql("""
+display(
+    spark.sql("""
   SELECT file_name, type_of_file_label, agency, source_path AS section
-  FROM cx_silver_submission_files WHERE lower(file_name) LIKE '%.ifc'"""))
+  FROM cx_silver_submission_files WHERE lower(file_name) LIKE '%.ifc'""")
+)
 
 # COMMAND ----------
 # MAGIC %md ### Check: are the models received the ones the manifest lists?
@@ -146,7 +163,8 @@ display(spark.sql("""
 # MAGIC each model we received belongs to that submission, and whether any listed model is missing.
 
 # COMMAND ----------
-display(spark.sql("""
+display(
+    spark.sql("""
   WITH listed AS (SELECT file_name, submission_seq FROM cx_silver_submission_files WHERE lower(file_name) LIKE '%.ifc'),
        received AS (SELECT file_name FROM cx_bronze_ifc_files)
   SELECT coalesce(r.file_name, l.file_name) AS model_file,
@@ -155,7 +173,8 @@ display(spark.sql("""
               ELSE 'listed in manifest, not received' END AS status,
          l.submission_seq
   FROM received r FULL OUTER JOIN listed l ON r.file_name = l.file_name
-  ORDER BY status, model_file"""))
+  ORDER BY status, model_file""")
+)
 
 # COMMAND ----------
 # MAGIC %md ## Reference: rule library (built from the Approved Document by `01_build_rule_library`)
@@ -167,9 +186,11 @@ assert spark.catalog.tableExists("cx_ref_rules"), "Run 01_build_rule_library fir
 # Only approved rules are used.
 spark.sql("CREATE OR REPLACE TEMP VIEW active_rules AS SELECT * FROM cx_ref_rules WHERE is_active")
 assert spark.table("active_rules").count() > 0, "No approved rules in cx_ref_rules."
-display(spark.sql("""SELECT rule_id, clause_ref, rule_name, ifc_class, railing_role, source_pset, property_name,
+display(
+    spark.sql("""SELECT rule_id, clause_ref, rule_name, ifc_class, railing_role, source_pset, property_name,
                             min_mm, max_mm, source_page, doc_version, review_status, clause_text
-                     FROM active_rules ORDER BY rule_id"""))
+                     FROM active_rules ORDER BY rule_id""")
+)
 
 # COMMAND ----------
 # MAGIC %md ## Silver: parse the IFC models into one row per property (no 3D geometry)
@@ -181,7 +202,8 @@ display(spark.sql("""SELECT rule_id, clause_ref, rule_name, ifc_class, railing_r
 # SILVER reads the IFC models (the manifest was handled above). It opens each model and,
 # for every element of the classes named in the rule library, writes one row per property.
 # Only named properties are read, never the 3D shape.
-from typing import Iterator
+from collections.abc import Iterator
+
 import pandas as pd
 
 # Element classes to extract come from the rule library, so the parse is rule-driven.
@@ -194,60 +216,89 @@ print("element classes to extract:", TARGET_CLASSES)
 #   prop_group = property set (IfcPropertySet / quantity set) name, prop_name = property name.
 #   ifc_project_ref = IfcProject.Name, the project identifier written inside the model.
 #   unit_to_mm = factor that converts this model's length unit to millimetres.
-OUT=("source_file string, discipline string, ifc_schema string, ifc_project_ref string, building_guid string, "
-     "storey string, ifc_class string, predefined_type string, ifc_guid string, "
-     "element_name string, prop_group string, prop_name string, value_text string, "
-     "value_num double, unit_to_mm double")
-COLS=[c.split()[0] for c in OUT.split(", ")]
+OUT = (
+    "source_file string, discipline string, ifc_schema string, ifc_project_ref string, building_guid string, "
+    "storey string, ifc_class string, predefined_type string, ifc_guid string, "
+    "element_name string, prop_group string, prop_name string, value_text string, "
+    "value_num double, unit_to_mm double"
+)
+COLS = [c.split()[0] for c in OUT.split(", ")]
+
 
 def parse(it: Iterator[pd.DataFrame]) -> Iterator[pd.DataFrame]:
-    import ifcopenshell, ifcopenshell.util.element as E, ifcopenshell.util.unit as U, os, gc
+    import gc
+    import os
+
+    import ifcopenshell
+    import ifcopenshell.util.element as E
+    import ifcopenshell.util.unit as U
+
     def num(v):
-        if isinstance(v, bool): return None          # True/False are flags, not measurements
-        try: return float(v)
-        except (TypeError, ValueError): return None
+        if isinstance(v, bool):
+            return None  # True/False are flags, not measurements
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
     def spatial(el):
         # Walk up the spatial tree: element -> (space) -> storey -> building.
         storey = building = None
         try:
             c = E.get_container(el)
-            if c is None and E.get_aggregate(el) is not None:     # e.g. a flight inside an IfcStair
+            if c is None and E.get_aggregate(el) is not None:  # e.g. a flight inside an IfcStair
                 c = E.get_container(E.get_aggregate(el))
             for _ in range(8):
-                if c is None: break
-                if storey is None and c.is_a("IfcBuildingStorey"): storey = c
-                if c.is_a("IfcBuilding"): building = c; break
+                if c is None:
+                    break
+                if storey is None and c.is_a("IfcBuildingStorey"):
+                    storey = c
+                if c.is_a("IfcBuilding"):
+                    building = c
+                    break
                 c = E.get_aggregate(c) or E.get_container(c)
         except Exception:
             pass
         return (storey.Name if storey else None, building.GlobalId if building else None)
+
     for pdf in it:
         rows = []
         for _, r in pdf.iterrows():
             local = r["path"].replace("dbfs:/Volumes", "/Volumes")
-            try: model = ifcopenshell.open(local)
-            except Exception: continue
-            unit_to_mm = U.calculate_unit_scale(model) * 1000.0   # project length unit -> mm
-            projects = model.by_type("IfcProject")                  # exactly one per IFC file
+            try:
+                model = ifcopenshell.open(local)
+            except Exception:
+                continue
+            unit_to_mm = U.calculate_unit_scale(model) * 1000.0  # project length unit -> mm
+            projects = model.by_type("IfcProject")  # exactly one per IFC file
             project_ref = projects[0].Name if projects else None
             for cls in TARGET_CLASSES:
                 for el in model.by_type(cls):
                     storey, building = spatial(el)
-                    base = dict(source_file=os.path.basename(local), discipline=r["discipline"],
-                                ifc_schema=model.schema, ifc_project_ref=project_ref,
-                                building_guid=building, storey=storey,
-                                ifc_class=cls, predefined_type=getattr(el, "PredefinedType", None),
-                                ifc_guid=el.GlobalId, element_name=el.Name, unit_to_mm=unit_to_mm)
+                    base = dict(
+                        source_file=os.path.basename(local),
+                        discipline=r["discipline"],
+                        ifc_schema=model.schema,
+                        ifc_project_ref=project_ref,
+                        building_guid=building,
+                        storey=storey,
+                        ifc_class=cls,
+                        predefined_type=getattr(el, "PredefinedType", None),
+                        ifc_guid=el.GlobalId,
+                        element_name=el.Name,
+                        unit_to_mm=unit_to_mm,
+                    )
                     # get_psets() returns property sets and quantity sets, including those
                     # inherited from the element's type (occurrence values override type values).
                     for grp, props in E.get_psets(el).items():
                         for pn, pv in props.items():
-                            if pn == "id": continue
-                            rows.append({**base, "prop_group": grp, "prop_name": pn,
-                                         "value_text": str(pv), "value_num": num(pv)})
+                            if pn == "id":
+                                continue
+                            rows.append({**base, "prop_group": grp, "prop_name": pn, "value_text": str(pv), "value_num": num(pv)})
             del model
-            gc.collect()                                       # free the model before the next file
+            gc.collect()  # free the model before the next file
         yield pd.DataFrame(rows, columns=COLS)
+
 
 # Parse one model per Spark job, so each model gets a Python worker to itself (large models need the
 # full worker memory). The first model replaces the table; the rest are appended.
@@ -259,8 +310,10 @@ for i, m in enumerate(models):
     writer.saveAsTable("cx_silver_ifc_properties")
     print("parsed", m.path.split("/")[-1])
 print("silver rows:", spark.table("cx_silver_ifc_properties").count())
-display(spark.sql("""SELECT ifc_class, count(distinct ifc_guid) elements, count(*) property_rows
-  FROM cx_silver_ifc_properties GROUP BY ifc_class ORDER BY ifc_class"""))
+display(
+    spark.sql("""SELECT ifc_class, count(distinct ifc_guid) elements, count(*) property_rows
+  FROM cx_silver_ifc_properties GROUP BY ifc_class ORDER BY ifc_class""")
+)
 
 # COMMAND ----------
 # MAGIC %md ## Silver: one row per element (cleaned, units in mm, railing role, submission key)
@@ -310,7 +363,8 @@ print("elements:", spark.table("cx_silver_elements").count())
 
 # Coverage of the values each rule needs, within that rule's own scope
 # (guardrails for the barrier rule, handrails for the handrail rule).
-display(spark.sql("""
+display(
+    spark.sql("""
   SELECT r.clause_ref, r.element_type, count(*) AS elements_in_scope,
          count(v.ifc_guid) AS with_property,
          count(CASE WHEN v.value_num > 0 THEN 1 END) AS with_value,
@@ -320,7 +374,8 @@ display(spark.sql("""
     ON e.ifc_class = r.ifc_class AND (r.railing_role IS NULL OR e.railing_role = r.railing_role)
   LEFT JOIN cx_silver_ifc_properties v
     ON v.ifc_guid = e.ifc_guid AND v.prop_group = r.source_pset AND v.prop_name = r.property_name
-  GROUP BY r.clause_ref, r.element_type ORDER BY r.clause_ref"""))
+  GROUP BY r.clause_ref, r.element_type ORDER BY r.clause_ref""")
+)
 
 
 # COMMAND ----------
@@ -373,14 +428,16 @@ print("compliance rows:", spark.table("cx_gold_compliance_results").count())
 
 # A sample of the checks (2 per rule and result) to show how each outcome looks.
 # The full counts are in the Summary cell; every breach and missing value is in Findings to review.
-display(spark.sql("""
+display(
+    spark.sql("""
   SELECT r.clause_ref, c.element_type, c.value_status AS result, c.storey, c.element_name,
          c.metric_mm AS measured_mm, r.min_mm, r.max_mm, c.ifc_guid AS trace_to_element
   FROM (SELECT *, row_number() OVER (PARTITION BY rule_id, value_status ORDER BY metric_mm, ifc_guid) AS n
         FROM cx_gold_compliance_results) c
   JOIN active_rules r USING (rule_id)
   WHERE c.n <= 2
-  ORDER BY r.clause_ref, c.value_status"""))
+  ORDER BY r.clause_ref, c.value_status""")
+)
 
 # COMMAND ----------
 # MAGIC %md ## Gold: metric view (governed measures for the dashboard and Genie)
@@ -438,19 +495,22 @@ measures:
 $$""").collect()
 
 # The whole building, from the governed measures (the Summary below breaks this down per clause).
-display(spark.sql("""
+display(
+    spark.sql("""
   SELECT MEASURE(`Elements checked`) AS elements_checked, MEASURE(`Compliant`) AS compliant,
          MEASURE(`Breaches raw`) AS breaches_raw, MEASURE(`Breaches to review`) AS breaches_to_review,
          MEASURE(`Set aside`) AS set_aside, MEASURE(`Value missing`) AS value_missing,
          round(MEASURE(`Compliance rate`), 3) AS compliance_rate
-  FROM cx_gold_compliance_metrics"""))
+  FROM cx_gold_compliance_metrics""")
+)
 
 # COMMAND ----------
 # MAGIC %md ## Summary: rule results per clause (read from the metric view)
 # MAGIC Results per clause, from the same governed measures the dashboard and Genie use.
 
 # COMMAND ----------
-display(spark.sql("""
+display(
+    spark.sql("""
 SELECT clause_label,
        MEASURE(`Elements checked`)   AS elements_checked,
        MEASURE(`Compliant`)          AS compliant,
@@ -459,7 +519,8 @@ SELECT clause_label,
        MEASURE(`Value missing`)      AS value_missing,
        MEASURE(`Compliance rate`)    AS compliance_rate
 FROM cx_gold_compliance_metrics
-GROUP BY clause_label ORDER BY clause_label"""))
+GROUP BY clause_label ORDER BY clause_label""")
+)
 
 # COMMAND ----------
 # MAGIC %md ## Drill down: where the results are, and which elements
@@ -468,7 +529,8 @@ GROUP BY clause_label ORDER BY clause_label"""))
 
 # COMMAND ----------
 # By storey, from the governed measures.
-display(spark.sql("""
+display(
+    spark.sql("""
 SELECT clause_label, storey,
        MEASURE(`Compliant`)          AS compliant,
        MEASURE(`Breaches to review`) AS breaches_to_review,
@@ -476,22 +538,27 @@ SELECT clause_label, storey,
        MEASURE(`Value missing`)      AS value_missing
 FROM cx_gold_compliance_metrics
 GROUP BY clause_label, storey
-ORDER BY clause_label, storey"""))
+ORDER BY clause_label, storey""")
+)
 
 # COMMAND ----------
 # Every check, one row per element and rule. Filter by result to see the elements behind each count.
-display(spark.sql("""
+display(
+    spark.sql("""
 SELECT r.clause_ref, c.element_type, c.value_status AS result, c.storey, c.element_name,
        c.metric_mm AS measured_mm, r.min_mm, r.max_mm, c.ifc_guid AS trace_to_element
 FROM cx_gold_compliance_results c JOIN active_rules r USING (rule_id)
-ORDER BY r.clause_ref, c.value_status, c.storey, c.metric_mm"""))
+ORDER BY r.clause_ref, c.value_status, c.storey, c.metric_mm""")
+)
 
 # COMMAND ----------
 # MAGIC %md Findings to review, with trace-back to the exact IFC element. `other_values` shows what the generic property sets hold, which matters when the regulatory value is missing.
 
 # COMMAND ----------
-display(spark.sql("""
+display(
+    spark.sql("""
 SELECT element_type, value_status, storey, element_name, metric_mm, other_values, ifc_guid AS trace_to_element
 FROM cx_gold_compliance_results
 WHERE value_status IN ('breach','value missing')
-ORDER BY element_type, value_status, metric_mm"""))
+ORDER BY element_type, value_status, metric_mm""")
+)
