@@ -181,7 +181,15 @@ uv sync --group dev
 uv run pytest
 ```
 
-The tests build a small IFC model in memory and run the notebook's property parse on it. They also check that every notebook is valid Python and reads catalog and schema from parameters. Before production, add integration tests on a non-production workspace: run the job against the synthetic sample and assert the Gold row counts and statuses.
+Run them before every deploy (and in CI). They need no workspace:
+
+| Test file | Checks |
+|---|---|
+| `tests/test_ifc_parse.py` | Builds a small IFC model in memory and runs the notebook's property parse: regulatory value, storey, building, units |
+| `tests/test_notebooks.py` | Every notebook is valid Python and reads catalog and schema from parameters |
+| `tests/test_bundle_config.py` | Dashboard datasets follow the bundle catalog and schema; widget fields match dataset columns; Genie table names use bundle variables and IDs are valid; every job parameter is read by a notebook; no workspace URLs, user paths or tokens in the repo |
+
+Before production, add integration tests on a non-production workspace: deploy with `-t dev`, run the job on the synthetic sample, and assert the Gold row counts and statuses (expected on the sample: 8 checks, 4 compliant, 2 breaches, 1 set aside, 1 value missing).
 
 ## Known limitations
 
