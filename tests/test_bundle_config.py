@@ -83,3 +83,11 @@ def test_no_workspace_specific_values_in_repo():
         if p.is_file() and ".git" not in p.parts and p.suffix in {".py", ".yml", ".yaml", ".json", ".md", ".toml", ".mmd"}:
             hits += [f"{p.relative_to(ROOT)}: {m.group(0)}" for m in pattern.finditer(p.read_text(errors="ignore"))]
     assert not hits, hits
+
+
+def test_prod_jobs_alert_on_failure():
+    bundle = yaml.safe_load((ROOT / "databricks.yml").read_text())
+    prod_jobs = bundle["targets"]["prod"]["resources"]["jobs"]
+    for job_file in (ROOT / "resources").glob("*.job.yml"):
+        for key in yaml.safe_load(job_file.read_text())["resources"]["jobs"]:
+            assert prod_jobs[key]["email_notifications"]["on_failure"] == ["${var.failure_email}"]

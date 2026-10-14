@@ -12,7 +12,8 @@
 
 # COMMAND ----------
 # MAGIC %md ## Install the IFC parser
-# MAGIC `ifcopenshell` includes a geometry engine that turns each element into a 3D shape.
+# MAGIC `ifcopenshell` includes a geometry engine that turns each element into a 3D shape. In the Job it comes from
+# MAGIC the task's serverless environment, so pip finds it already installed; in interactive runs this cell installs it.
 
 # COMMAND ----------
 # MAGIC %pip install ifcopenshell==0.9.0
@@ -31,8 +32,9 @@ VOLUME = dbutils.widgets.get("volume")
 dbutils.widgets.text("tolerance_mm", "20", "Touching tolerance (mm)")
 VOL = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}/corenet"
 TOL_MM = float(dbutils.widgets.get("tolerance_mm"))  # how close (mm) two shapes must be to count as touching
-spark.sql(f"USE CATALOG `{CATALOG}`")
-spark.sql(f"USE SCHEMA `{SCHEMA}`")
+# Names and values are passed as parameters (IDENTIFIER, :name), never pasted into the SQL text.
+spark.sql("USE CATALOG IDENTIFIER(:catalog)", args={"catalog": CATALOG})
+spark.sql("USE SCHEMA IDENTIFIER(:schema)", args={"schema": SCHEMA})
 
 # COMMAND ----------
 # MAGIC %md ## Silver: 3D bounding box of each railing and kerb
@@ -68,7 +70,7 @@ st = ifcopenshell.geom.settings()
 st.set("use-world-coords", True)  # one shared coordinate system
 
 # Runs on the driver, one model and one shape at a time: only ~600 small shapes are needed.
-rows = []
+rows, no_body = [], 0
 for f in spark.read.format("binaryFile").option("pathGlobFilter", "*.ifc").load(VOL).select("path").orderBy("path").collect():
     local = f.path.replace("dbfs:/Volumes", "/Volumes")
     model = ifcopenshell.open(local)
@@ -76,8 +78,9 @@ for f in spark.read.format("binaryFile").option("pathGlobFilter", "*.ifc").load(
     for el in els:
         try:
             shape = ifcopenshell.geom.create_shape(st, el)
-        except Exception:
-            continue  # element without a 3D body
+        except Exception:  # element without a 3D body: counted and reported below
+            no_body += 1
+            continue
         v = np.array(shape.geometry.verts).reshape(-1, 3) * 1000.0  # engine works in metres
         if not len(v):
             continue
@@ -86,8 +89,11 @@ for f in spark.read.format("binaryFile").option("pathGlobFilter", "*.ifc").load(
     print(f"{os.path.basename(local)}: {len(els)} railings and kerbs")
     del model
     gc.collect()
+print("elements without a 3D body (not in the check):", no_body)
 
 (spark.createDataFrame(rows, GEOM_OUT).write.mode("overwrite").option("overwriteSchema", "true").saveAsTable("cx_silver_element_geometry"))
+spark.sql("""COMMENT ON TABLE cx_silver_element_geometry IS
+  'Silver: 3D bounding box (mm, project coordinates) of every railing and RC kerb slab, from the ifcopenshell geometry engine.'""")
 
 display(
     spark.sql("""
@@ -111,23 +117,25 @@ FROM cx_silver_element_geometry GROUP BY ALL ORDER BY source_file, ifc_class""")
 # MAGIC Boxes are a first pass: an L-shaped or long kerb has a box larger than the kerb, so check the top rows in a viewer by GlobalId.
 
 # COMMAND ----------
-spark.sql(f"""
-CREATE OR REPLACE TABLE cx_gold_railing_kerbs AS
-WITH g AS (
+spark.sql(
+    """
+CREATE OR REPLACE TABLE cx_gold_railing_kerbs
+COMMENT 'Gold: one row per railing with the RC kerb it touches, its position against the kerb, and the barrier result.'
+AS WITH g AS (
   SELECT *, ST_MakeEnvelope(x_min, y_min, x_max, y_max) AS footprint FROM cx_silver_element_geometry
 ),
 pairs AS (
   SELECT r.ifc_guid, k.ifc_guid AS kerb_guid, k.type_name AS kerb_type,
          round(k.z_max - k.z_min) AS kerb_height_mm,
-         CASE WHEN abs(r.z_min - k.z_max) <= {TOL_MM} THEN 'on top of kerb'
-              WHEN abs(r.z_min - k.z_min) <= {TOL_MM} THEN 'beside kerb'
+         CASE WHEN abs(r.z_min - k.z_max) <= :tol THEN 'on top of kerb'
+              WHEN abs(r.z_min - k.z_min) <= :tol THEN 'beside kerb'
               ELSE 'base within kerb height' END AS position,
-         CASE WHEN abs(r.z_min - k.z_max) <= {TOL_MM} THEN 1
-              WHEN abs(r.z_min - k.z_min) <= {TOL_MM} THEN 3 ELSE 2 END AS rank_key
+         CASE WHEN abs(r.z_min - k.z_max) <= :tol THEN 1
+              WHEN abs(r.z_min - k.z_min) <= :tol THEN 3 ELSE 2 END AS rank_key
   FROM g r JOIN g k
     ON  r.ifc_class = 'IfcRailing' AND k.ifc_class = 'IfcSlab'
-    AND r.z_min BETWEEN k.z_min - {TOL_MM} AND k.z_max + {TOL_MM}
-    AND ST_Intersects(ST_Buffer(r.footprint, {TOL_MM}), k.footprint)
+    AND r.z_min BETWEEN k.z_min - :tol AND k.z_max + :tol
+    AND ST_Intersects(ST_Buffer(r.footprint, :tol), k.footprint)
 ),
 best AS (
   SELECT * FROM pairs QUALIFY row_number() OVER (PARTITION BY ifc_guid ORDER BY rank_key, kerb_height_mm DESC) = 1
@@ -147,7 +155,9 @@ FROM g r
 LEFT JOIN best b USING (ifc_guid)
 LEFT JOIN barrier x USING (ifc_guid)
 WHERE r.ifc_class = 'IfcRailing'
-""").collect()
+""",
+    args={"tol": TOL_MM},
+)
 
 # Railing families by kerb position, with today's barrier result.
 display(

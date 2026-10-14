@@ -52,7 +52,7 @@
       "displayName": "Models received vs manifest",
       "queryLines": [
         "WITH listed AS (SELECT file_name FROM cx_silver_submission_files WHERE lower(file_name) LIKE '%.ifc'),\n",
-        "     received AS (SELECT file_name FROM cx_bronze_ifc_files)\n",
+        "     received AS (SELECT file_name FROM cx_bronze_ifc_files WHERE ingested_at = (SELECT max(ingested_at) FROM cx_bronze_ifc_files)),\n",
         "SELECT coalesce(r.file_name, l.file_name) AS model_file,\n",
         "       CASE WHEN r.file_name IS NOT NULL AND l.file_name IS NOT NULL THEN 'Received and listed in the manifest'\n",
         "            WHEN r.file_name IS NOT NULL THEN 'Received, not listed in this manifest'\n",

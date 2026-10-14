@@ -15,10 +15,6 @@ resources:
         file_arrival:
           url: /Volumes/${var.catalog}/${var.schema}/${var.volume_name}/corenet/
 
-      # email_notifications:
-      #   on_failure:
-      #     - <team-distribution-list>
-
       parameters:
         - name: catalog
           default: ${var.catalog}
@@ -30,7 +26,12 @@ resources:
           default: ${var.clauses_in_scope}
         - name: sample_auto_approve
           default: ${var.sample_auto_approve}
+        - name: kerb_rail_review_mm
+          default: "300"
+        - name: min_confidence
+          default: "0.8"
 
+      # Retries: serverless auto-optimization (on by default) retries failed tasks; no retry policy is set here.
       tasks:
         - task_key: build_rule_library
           notebook_task:

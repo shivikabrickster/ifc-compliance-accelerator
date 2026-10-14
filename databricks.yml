@@ -3,7 +3,8 @@
 #
 # No workspace host, warehouse ID, token or principal is stored here. Supply them at deploy time:
 #   databricks bundle deploy -t dev  -p <cli-profile> --var warehouse_id=<id>
-#   databricks bundle deploy -t prod -p <cli-profile> --var warehouse_id=<id> --var service_principal_id=<application-id>
+#   databricks bundle deploy -t prod -p <cli-profile> --var warehouse_id=<id> --var service_principal_id=<application-id> \
+#     --var failure_email=<team-distribution-list>
 # or set BUNDLE_VAR_<name> environment variables in CI/CD.
 bundle:
   name: ifc_compliance_accelerator
@@ -35,6 +36,9 @@ variables:
   service_principal_id:
     description: Application ID of the service principal that runs production jobs (prod target only).
     default: ""
+  failure_email:
+    description: Address that receives an email when a production job run fails (prod target only).
+    default: ""
 
 targets:
   dev:
@@ -58,3 +62,13 @@ targets:
         level: CAN_MANAGE
     variables:
       sample_auto_approve: "false"
+    resources:
+      jobs:
+        ifc_compliance_job:
+          email_notifications:
+            on_failure:
+              - ${var.failure_email}
+        kerb_check_job:
+          email_notifications:
+            on_failure:
+              - ${var.failure_email}

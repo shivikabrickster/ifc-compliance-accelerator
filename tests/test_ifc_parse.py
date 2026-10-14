@@ -3,6 +3,7 @@
 import ifcopenshell
 import ifcopenshell.api
 import pandas as pd
+import pytest
 from conftest import load_definitions
 
 
@@ -29,7 +30,7 @@ def test_parse_reads_regulatory_property_with_storey_and_building(tmp_path):
     path = tmp_path / "TEST-ARC-0001.ifc"
     rail_guid, building_guid = build_ifc(path)
 
-    ns = load_definitions("02_check_submission.py", {"OUT", "COLS", "parse"})
+    ns = load_definitions("02_check_submission.py", {"OUT", "COLS", "BATCH_ROWS", "parse"})
     ns["TARGET_CLASSES"] = ["IfcRailing"]
     rows = pd.concat(ns["parse"](iter([pd.DataFrame({"path": [str(path)], "discipline": ["Architectural"]})])))
 
@@ -44,3 +45,22 @@ def test_parse_reads_regulatory_property_with_storey_and_building(tmp_path):
     assert r.value_num == 1100.0
     assert r.unit_to_mm == 1.0  # model in millimetres
     assert list(rows.columns) == ns["COLS"]
+
+
+def test_parse_stops_on_a_model_it_cannot_open(tmp_path):
+    bad = tmp_path / "BROKEN-ARC-0001.ifc"
+    bad.write_text("not an IFC file")
+    ns = load_definitions("02_check_submission.py", {"OUT", "COLS", "BATCH_ROWS", "parse"})
+    ns["TARGET_CLASSES"] = ["IfcRailing"]
+    with pytest.raises(RuntimeError, match="Could not open IFC model"):
+        list(ns["parse"](iter([pd.DataFrame({"path": [str(bad)], "discipline": ["Architectural"]})])))
+
+
+def test_parse_returns_rows_in_batches(tmp_path):
+    path = tmp_path / "TEST-ARC-0001.ifc"
+    build_ifc(path)
+    ns = load_definitions("02_check_submission.py", {"OUT", "COLS", "BATCH_ROWS", "parse"})
+    ns["TARGET_CLASSES"] = ["IfcRailing"]
+    ns["BATCH_ROWS"] = 1
+    batches = list(ns["parse"](iter([pd.DataFrame({"path": [str(path)], "discipline": ["Architectural"]})])))
+    assert len(batches) >= 2 and all(len(b) <= 1 for b in batches)

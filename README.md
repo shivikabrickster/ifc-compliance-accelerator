@@ -42,7 +42,7 @@ Production deploys use `-t prod`. The jobs run as the service principal, and fil
 ```bash
 databricks bundle deploy -t prod -p <profile> \
   --var warehouse_id=<sql-warehouse-id> --var service_principal_id=<application-id> \
-  --var catalog=<catalog> --var schema=<schema>
+  --var catalog=<catalog> --var schema=<schema> --var failure_email=<team-distribution-list>
 ```
 
 In CI/CD, pass the same values as `BUNDLE_VAR_<name>` environment variables, and authenticate with workload identity federation or OAuth for the service principal, never a personal token. Databricks recommends [service principals for production deployments](https://docs.databricks.com/aws/en/dev-tools/bundles/deployment-modes). See also [run as](https://docs.databricks.com/aws/en/dev-tools/bundles/run-as).
@@ -58,6 +58,9 @@ In CI/CD, pass the same values as `BUNDLE_VAR_<name>` environment variables, and
 | `clauses_in_scope` | `H.3.2.1,E.3.4.2,E.3.6.2` | Approved Document clauses to turn into rules |
 | `sample_auto_approve` | `false` (`true` in `dev`) | Sample only: approve draft rules automatically |
 | `service_principal_id` | none (required for `prod`) | Service principal application ID that runs production jobs |
+| `failure_email` | none (required for `prod`) | Address emailed when a production job run fails |
+
+Two more settings are job parameters with defaults: `kerb_rail_review_mm` (300) and `min_confidence` (0.8). Change them per run, or in `resources/ifc_compliance.job.yml`.
 
 ## Repository layout
 
@@ -142,8 +145,8 @@ Rules become active only when a reviewer has approved them and the extracted val
 
 | Table | Layer | Built with |
 |---|---|---|
-| `cx_bronze_ifc_files` | Bronze | Built-in `binaryFile` reader (metadata only) |
-| `cx_bronze_manifest`, `cx_silver_submission_files` | Bronze / Silver | `read_files` (JSON) + `explode` |
+| `cx_bronze_ifc_files` | Bronze | Built-in `binaryFile` reader (metadata only); each run appends, tagged `run_id` and `ingested_at` |
+| `cx_bronze_manifest`, `cx_silver_submission_files` | Bronze / Silver | `read_files` (JSON) + `explode`; Bronze appends one row per run, Silver holds the current manifest |
 | `cx_silver_ifc_properties` | Silver | `mapInPandas` + `ifcopenshell`, one model per Spark job |
 | `cx_silver_elements` | Silver | One row per element, values in mm; an empty regulatory value is kept as missing |
 | `cx_gold_compliance_results` | Gold | Every element checked against every approved rule in scope, with status and GlobalId |
@@ -165,6 +168,10 @@ Builds 3D bounding boxes of railings and `RC KERB` slabs with the `ifcopenshell`
 | Unity Catalog for all data: managed Volume, Delta tables with primary keys and comments, metric view | `resources/landing.volume.yml`, notebooks |
 | Serverless jobs on the latest serverless environment (version 6), with a pinned dependency (`ifcopenshell==0.9.0`) | `resources/*.job.yml` |
 | One run at a time with queueing, so runs never write the same tables concurrently | `max_concurrent_runs: 1`, `queue` |
+| Failure email in production; retries left to serverless auto-optimization (on by default, as Databricks recommends) | `targets.prod` `email_notifications` |
+| SQL takes names and values as parameters (`IDENTIFIER(:name)`, `args=`), not pasted strings | notebooks |
+| Bronze keeps every submission received (append-only, one `run_id` per run) | `02_check_submission.py` |
+| A model that cannot be opened stops the run instead of dropping out of the results | `02_check_submission.py` |
 | Event-driven runs: file-arrival trigger on `corenet/` only | `trigger.file_arrival` |
 | Task-specific AI Functions with typed output and confidence scores, plus a human approval gate | `01_build_rule_library.py` |
 | Governed measures defined once in a metric view, shared by the dashboard and Genie; every dashboard dataset follows the bundle's catalog and schema | `02_check_submission.py`, `resources/ifc_compliance.dashboard.yml` |
@@ -185,16 +192,16 @@ Run them before every deploy (and in CI). They need no workspace:
 
 | Test file | Checks |
 |---|---|
-| `tests/test_ifc_parse.py` | Builds a small IFC model in memory and runs the notebook's property parse: regulatory value, storey, building, units |
-| `tests/test_notebooks.py` | Every notebook is valid Python and reads catalog and schema from parameters |
-| `tests/test_bundle_config.py` | Dashboard datasets follow the bundle catalog and schema; widget fields match dataset columns; Genie table names use bundle variables and IDs are valid; every job parameter is read by a notebook; no workspace URLs, user paths or tokens in the repo |
+| `tests/test_ifc_parse.py` | Builds a small IFC model in memory and runs the notebook's property parse: regulatory value, storey, building, units; batches; an unreadable model stops the parse |
+| `tests/test_notebooks.py` | Every notebook is valid Python, reads catalog and schema from parameters, and passes SQL values as parameters |
+| `tests/test_bundle_config.py` | Dashboard datasets follow the bundle catalog and schema; widget fields match dataset columns; Genie table names use bundle variables and IDs are valid; every job parameter is read by a notebook; production jobs email on failure; no workspace URLs, user paths or tokens in the repo |
 
 Before production, add integration tests on a non-production workspace: deploy with `-t dev`, run the job on the synthetic sample, and assert the Gold row counts and statuses (expected on the sample: 8 checks, 4 compliant, 2 breaches, 1 set aside, 1 value missing).
 
 ## Known limitations
 
 - **Dashboard Genie link:** the dashboard file holds no workspace IDs. To make the dashboard's "Ask Genie" use the bundle's Genie Agent, select it in the dashboard settings after the first deploy.
-- **Settings, not rules:** `KERB_RAIL_REVIEW_MM` (300 mm) and `MIN_CONFIDENCE` (0.8) in `01_build_rule_library.py` are sample settings, not values from the Approved Document. Review them with the rule owner.
+- **Settings, not rules:** the job parameters `kerb_rail_review_mm` (300 mm) and `min_confidence` (0.8) are sample settings, not values from the Approved Document. Review them with the rule owner.
 - **Scope:** only property-based rules on single elements. Rules that compare elements (for example window area against room floor area) need relationship or geometry data that many IFC exports omit.
 - **File-arrival trigger:** without file events enabled on the storage, the watched location can hold up to 10,000 files ([file arrival triggers](https://docs.databricks.com/aws/en/jobs/file-arrival-triggers)). Archive processed submissions out of `corenet/`.
 - **Kerb check:** kerbs are found by the type name `RC KERB`, a modelling convention; adjust the filter in `03_check_railing_kerbs.py` to your models.

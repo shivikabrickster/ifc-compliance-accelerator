@@ -26,6 +26,8 @@ except FileNotFoundError:
 
 # COMMAND ----------
 # Parameters (set by the Job; widgets for interactive runs).
+from pyspark.sql import functions as F
+
 dbutils.widgets.text("catalog", "main", "Catalog")
 dbutils.widgets.text("schema", "ifc_compliance", "Schema")
 dbutils.widgets.text("volume", "landing", "Volume")
@@ -36,9 +38,12 @@ dbutils.widgets.text("rulebook_file", "approved-document-v7.08.pdf", "Approved D
 dbutils.widgets.text("mapping_file", "ifcsg-industry-mapping-09-2026.xlsx", "IFC+SG mapping workbook (in rulebook/)")
 dbutils.widgets.text("clauses_in_scope", "H.3.2.1,E.3.4.2,E.3.6.2", "Clauses in scope (comma-separated)")
 dbutils.widgets.dropdown("sample_auto_approve", "false", ["true", "false"], "Sample: auto-approve drafts")
+dbutils.widgets.text("kerb_rail_review_mm", "300", "Kerb rail review height (mm)")
+dbutils.widgets.text("min_confidence", "0.8", "Minimum AI confidence")
 
 # Source documents (in the governed Volume)
-RULEBOOK = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}/rulebook/{dbutils.widgets.get('rulebook_file')}"
+RULEBOOK_FILE = dbutils.widgets.get("rulebook_file")
+RULEBOOK = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}/rulebook/{RULEBOOK_FILE}"
 MAPPING_XLSX = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}/rulebook/{dbutils.widgets.get('mapping_file')}"
 
 # Settings (accelerator choices, not from a document)
@@ -48,14 +53,14 @@ CLAUSES_IN_SCOPE = [c.strip() for c in dbutils.widgets.get("clauses_in_scope").s
 SAMPLE_AUTO_APPROVE = dbutils.widgets.get("sample_auto_approve") == "true"
 
 # Railings below this height are kerb or bump rails, not fall barriers: set aside, still shown.
-KERB_RAIL_REVIEW_MM = 300.0
-
+KERB_RAIL_REVIEW_MM = float(dbutils.widgets.get("kerb_rail_review_mm"))
 # Rules scoring below this confidence wait for a reviewer before they are used.
-MIN_CONFIDENCE = 0.8
+MIN_CONFIDENCE = float(dbutils.widgets.get("min_confidence"))
 
 print("clauses in scope:", CLAUSES_IN_SCOPE)
-spark.sql(f"USE CATALOG `{CATALOG}`")
-spark.sql(f"USE SCHEMA `{SCHEMA}`")
+# Names are passed as parameters (IDENTIFIER), never pasted into the SQL text.
+spark.sql("USE CATALOG IDENTIFIER(:catalog)", args={"catalog": CATALOG})
+spark.sql("USE SCHEMA IDENTIFIER(:schema)", args={"schema": SCHEMA})
 
 # COMMAND ----------
 # MAGIC %md ## Bronze: parse the Approved Document
@@ -67,21 +72,24 @@ spark.sql(f"USE SCHEMA `{SCHEMA}`")
 current = spark.read.format("binaryFile").load(RULEBOOK).select("modificationTime").first()["modificationTime"]
 already = (
     spark.catalog.tableExists("cx_bronze_rule_documents")
-    and spark.sql(f"""
-    SELECT 1 FROM cx_bronze_rule_documents
-    WHERE path LIKE '%{RULEBOOK.split("/")[-1]}' AND file_modified_at = '{current}'""").count()
-    > 0
+    and not spark.table("cx_bronze_rule_documents")
+    .where((F.col("file_name") == RULEBOOK_FILE) & (F.col("file_modified_at") == current))
+    .isEmpty()
 )
 if already:
     print("using the stored parse in cx_bronze_rule_documents")
 else:
     # read_files loads the PDF; ai_parse_document returns its text blocks, tables and figures with page numbers.
-    spark.sql(f"""
-      CREATE OR REPLACE TABLE cx_bronze_rule_documents AS
-      SELECT path, regexp_extract(path, '([^/]+)$', 1) AS file_name, modificationTime AS file_modified_at,
+    spark.sql(
+        """
+      CREATE OR REPLACE TABLE cx_bronze_rule_documents
+      COMMENT 'Bronze: the Approved Document PDF parsed by ai_parse_document (text, tables, layout, page numbers).'
+      AS SELECT path, regexp_extract(path, '([^/]+)$', 1) AS file_name, modificationTime AS file_modified_at,
              current_timestamp() AS parsed_at,
              ai_parse_document(content) AS parsed
-      FROM read_files('{RULEBOOK}', format => 'binaryFile')""")
+      FROM read_files(:rulebook, format => 'binaryFile')""",
+        args={"rulebook": RULEBOOK},
+    )
     print("parsed", RULEBOOK)
 
 # What was parsed.
@@ -151,8 +159,6 @@ display(
 # MAGIC property set and property that hold the value.
 
 # COMMAND ----------
-from pyspark.sql import functions as F
-
 # Read the "CX Pilot Mapping" sheet with the built-in Excel reader.
 raw = spark.read.format("excel").option("headerRows", 1).option("dataAddress", "CX Pilot Mapping").load(MAPPING_XLSX)
 
@@ -244,7 +250,7 @@ spark.sql("""
 CREATE OR REPLACE TABLE cx_ref_clause_mapping (
   rule_id STRING NOT NULL, clause_ref STRING, rule_name STRING, element_type STRING,
   ifc_class STRING, railing_role STRING, source_pset STRING, property_name STRING,
-  review_min_mm DOUBLE COMMENT 'Accelerator setting (KERB_RAIL_REVIEW_MM)',
+  review_min_mm DOUBLE COMMENT 'Accelerator setting (kerb_rail_review_mm parameter)',
   mapping_sn INT COMMENT 'Row S/N in the IFC+SG Excel Mapping File',
   mapping_source STRING, pairing_method STRING,
   pairing_confidence DOUBLE COMMENT 'ai_extract confidence score for the chosen mapping row',
@@ -254,7 +260,7 @@ CREATE OR REPLACE TABLE cx_ref_clause_mapping (
 
 # Pair each clause; the S/N of the chosen row is the join key.
 spark.sql(
-    f"""
+    """
 INSERT INTO cx_ref_clause_mapping
 WITH p AS (
   SELECT s.rule_id, s.clause_ref,
@@ -279,13 +285,13 @@ SELECT x.rule_id, x.clause_ref, x.rule_name,
             WHEN m.component = 'Staircase' AND m.parameter LIKE 'Riser%' THEN 'Stair riser'
             ELSE concat(m.component, ' ', lower(m.parameter)) END,
        m.ifc_entity, x.railing_role, m.property_set, m.property_name,
-       CASE WHEN x.railing_role = 'guardrail' THEN {KERB_RAIL_REVIEW_MM} END,
+       CASE WHEN x.railing_role = 'guardrail' THEN :review_min_mm END,
        m.mapping_sn,
        concat('IFC+SG Excel Mapping File 09-2026, CX Pilot Mapping S/N ', m.mapping_sn, ': ', m.agency, ' / ', m.component, ' / ', m.parameter),
        'ai_extract (version 2.1, precision mode) over the clause text and the mapping-file rows',
        x.pairing_confidence, 'draft: pending policy review'
 FROM x LEFT JOIN cx_ref_ifcsg_mapping m ON m.mapping_sn = x.mapping_sn""",
-    args={"schema": PAIR_SCHEMA, "instr": PAIR_INSTRUCTIONS},
+    args={"schema": PAIR_SCHEMA, "instr": PAIR_INSTRUCTIONS, "review_min_mm": KERB_RAIL_REVIEW_MM},
 )
 
 display(
@@ -349,7 +355,7 @@ CREATE OR REPLACE TABLE cx_ref_rules (
   property_name STRING,
   min_mm DOUBLE COMMENT 'Minimum allowed value in mm, extracted from the clause text',
   max_mm DOUBLE COMMENT 'Maximum allowed value in mm, extracted from the clause text',
-  review_min_mm DOUBLE COMMENT 'Accelerator setting (KERB_RAIL_REVIEW_MM)',
+  review_min_mm DOUBLE COMMENT 'Accelerator setting (kerb_rail_review_mm parameter)',
   source_doc STRING, source_path STRING COMMENT 'Location of the source PDF in the Volume',
   doc_version STRING COMMENT 'Read from the PDF cover page',
   effective_from DATE COMMENT 'To be confirmed by the regulator',
@@ -363,7 +369,7 @@ CREATE OR REPLACE TABLE cx_ref_rules (
 ) COMMENT 'Reference: IFC compliance rule library. Limits extracted from the Approved Document; draft until approved by a policy reviewer.'""")
 
 spark.sql(
-    f"""
+    """
 INSERT INTO cx_ref_rules
 WITH x AS (
   SELECT m.*, c.doc_version, c.clause_text, c.page,
@@ -374,7 +380,7 @@ WITH x AS (
 )
 SELECT rule_id, clause_ref, rule_name, element_type, ifc_class, railing_role, source_pset, property_name,
        lim:response.min_mm.value::DOUBLE, lim:response.max_mm.value::DOUBLE, review_min_mm,
-       'Approved Document', '{RULEBOOK}', doc_version, CAST(NULL AS DATE),
+       'Approved Document', :source_path, doc_version, CAST(NULL AS DATE),
        coalesce(nullif(concat_ws(' ',
                   CASE WHEN nullif(lim:response.measured_from.value::STRING, '') IS NOT NULL
                        THEN concat('How measured: ', lim:response.measured_from.value::STRING, '.') END,
@@ -386,8 +392,8 @@ SELECT rule_id, clause_ref, rule_name, element_type, ifc_class, railing_role, so
              coalesce(lim:response.max_mm.confidence_score::DOUBLE, 1.0)),
        'draft: pending policy review', false, CAST(NULL AS STRING), CAST(NULL AS TIMESTAMP)
 FROM x""",
-    args={"schema": LIMIT_SCHEMA, "instr": LIMIT_INSTRUCTIONS},
-).collect()
+    args={"schema": LIMIT_SCHEMA, "instr": LIMIT_INSTRUCTIONS, "source_path": RULEBOOK},
+)
 
 # The draft rules, before review.
 display(
@@ -432,7 +438,8 @@ display(spark.table("cx_ref_rule_reviews"))
 # MAGIC their approved values; the rest are held back. The pipeline checks the building against active rules only.
 
 # COMMAND ----------
-spark.sql(f"""
+spark.sql(
+    """
 MERGE INTO cx_ref_rules r
 USING (
   SELECT r.rule_id, v.decision, v.reviewer, v.reviewed_at, v.approved_rule_name, v.approved_condition,
@@ -448,13 +455,15 @@ WHEN MATCHED THEN UPDATE SET
       WHEN d.decision = 'rejected' THEN 'rejected'
       WHEN d.decision = 'approved' AND d.unchanged THEN 'approved'
       WHEN d.decision = 'approved' THEN 'needs review: changed since approval'
-      WHEN d.confidence < {MIN_CONFIDENCE} THEN 'needs review: low confidence'
+      WHEN d.confidence < :min_confidence THEN 'needs review: low confidence'
       ELSE 'draft: pending policy review' END,
   r.is_active   = (d.decision = 'approved' AND coalesce(d.unchanged, false)),
   r.reviewer    = d.reviewer,
   r.reviewed_at = d.reviewed_at,
   r.rule_name   = coalesce(d.approved_rule_name, r.rule_name),
-  r.clause_condition = coalesce(d.approved_condition, r.clause_condition)""")
+  r.clause_condition = coalesce(d.approved_condition, r.clause_condition)""",
+    args={"min_confidence": MIN_CONFIDENCE},
+)
 
 # The rule library, with each rule's review status.
 display(
@@ -467,6 +476,6 @@ display(
 missing = spark.sql("""SELECT m.rule_id FROM cx_ref_clause_mapping m LEFT JOIN cx_ref_rules r USING (rule_id)
                        WHERE r.rule_id IS NULL OR (r.min_mm IS NULL AND r.max_mm IS NULL)""").collect()
 assert not missing, f"No limit extracted for: {[b.rule_id for b in missing]}"
-assert spark.sql("SELECT 1 FROM cx_ref_rules WHERE is_active").count() > 0, (
+assert not spark.table("cx_ref_rules").where("is_active").isEmpty(), (
     "No approved rules yet: record decisions in cx_ref_rule_reviews, then re-run."
 )

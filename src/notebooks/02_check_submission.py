@@ -5,8 +5,8 @@
 # MAGIC
 # MAGIC | Description | Table | Layer | Source | Databricks feature used |
 # MAGIC |---|---|---|---|---|
-# MAGIC | The IFC models received: path, size, time, discipline | `cx_bronze_ifc_files` | Bronze | `/Volumes/<catalog>/<schema>/<volume>/corenet/*.ifc` | Built-in `binaryFile` reader (metadata only), Delta table |
-# MAGIC | The submission manifest as received, with its header | `cx_bronze_manifest` | Bronze | `/Volumes/<catalog>/<schema>/<volume>/corenet/manifest.json` (personal data masked before upload) | `read_files` (JSON), Delta table |
+# MAGIC | The IFC models received, one row per model per run (history kept): path, size, time, discipline | `cx_bronze_ifc_files` | Bronze | `/Volumes/<catalog>/<schema>/<volume>/corenet/*.ifc` | Built-in `binaryFile` reader (metadata only), Delta table |
+# MAGIC | The submission manifest as received, with its header, one row per run (history kept) | `cx_bronze_manifest` | Bronze | `/Volumes/<catalog>/<schema>/<volume>/corenet/manifest.json` (personal data masked before upload) | `read_files` (JSON), Delta table |
 # MAGIC | Every file the submission lists: agency, section, type, fileHash | `cx_silver_submission_files` | Silver | Manifest attachment list | `read_files` + `explode` in SQL, Delta table |
 # MAGIC | One row per property of each railing and stair flight | `cx_silver_ifc_properties` | Silver | IFC models, parsed with the open-source `ifcopenshell` library; element types from the approved rules | `mapInPandas` (pandas function API) on serverless compute |
 # MAGIC | One row per element: values in mm, railing role, submission key | `cx_silver_elements` | Silver | Element properties | Spark SQL, Delta table |
@@ -42,9 +42,9 @@ except FileNotFoundError:
 
 # COMMAND ----------
 # MAGIC %md ## Install the IFC parser
-# MAGIC `ifcopenshell` is the open-source library that reads IFC files. The Job installs it from its
-# MAGIC serverless environment; this cell adds it for interactive runs, and makes it available to the Spark
-# MAGIC workers where the Silver parse runs.
+# MAGIC `ifcopenshell` is the open-source library that reads IFC files. In the Job it comes from the task's
+# MAGIC serverless environment, so pip finds it already installed; in interactive runs this cell installs it on the
+# MAGIC notebook and on the Spark workers where the Silver parse runs.
 
 # COMMAND ----------
 # MAGIC %pip install ifcopenshell==0.9.0
@@ -55,6 +55,8 @@ dbutils.library.restartPython()
 
 # COMMAND ----------
 # Parameters (set by the Job; widgets for interactive runs).
+import uuid
+
 dbutils.widgets.text("catalog", "main", "Catalog")
 dbutils.widgets.text("schema", "ifc_compliance", "Schema")
 dbutils.widgets.text("volume", "landing", "Volume")
@@ -62,13 +64,17 @@ CATALOG = dbutils.widgets.get("catalog")
 SCHEMA = dbutils.widgets.get("schema")
 VOLUME = dbutils.widgets.get("volume")
 VOL = f"/Volumes/{CATALOG}/{SCHEMA}/{VOLUME}/corenet"  # where submissions land
-spark.sql(f"USE CATALOG `{CATALOG}`")
-spark.sql(f"USE SCHEMA `{SCHEMA}`")
+# Names are passed as parameters (IDENTIFIER), never pasted into the SQL text.
+spark.sql("USE CATALOG IDENTIFIER(:catalog)", args={"catalog": CATALOG})
+spark.sql("USE SCHEMA IDENTIFIER(:schema)", args={"schema": SCHEMA})
+# One ID for this run: every Bronze row written by this run carries it.
+RUN_ID = str(uuid.uuid4())
 
 # COMMAND ----------
 # MAGIC %md ## Bronze: register the submission's IFC models
 # MAGIC Records every model that arrived (path, size, time) with the built-in `binaryFile` reader. Only file
-# MAGIC metadata is read here; the models are opened in Silver.
+# MAGIC metadata is read here; the models are opened in Silver. Each run appends its rows, so Bronze keeps the
+# MAGIC history of every submission; the steps below use this run's rows.
 
 # COMMAND ----------
 from pyspark.sql import functions as F
@@ -89,10 +95,16 @@ bronze = (
         .alias("discipline"),
         F.col("length").alias("size_bytes"),
         F.col("modificationTime").alias("modified_at"),
+        F.lit(RUN_ID).alias("run_id"),
+        F.current_timestamp().alias("ingested_at"),
     )
 )
-bronze.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable("cx_bronze_ifc_files")
-display(spark.table("cx_bronze_ifc_files"))
+bronze.write.mode("append").option("mergeSchema", "true").saveAsTable("cx_bronze_ifc_files")
+spark.sql("""COMMENT ON TABLE cx_bronze_ifc_files IS
+  'Bronze: IFC models received in corenet/, one row per model per run (run_id, ingested_at). File metadata only.'""")
+# This run's models.
+spark.table("cx_bronze_ifc_files").where(F.col("run_id") == RUN_ID).createOrReplaceTempView("received_ifc_files")
+display(spark.table("received_ifc_files"))
 
 # COMMAND ----------
 # MAGIC %md ## Manifest: ingest the submission manifest alongside the models (personal data masked)
@@ -103,19 +115,26 @@ display(spark.table("cx_bronze_ifc_files"))
 
 # COMMAND ----------
 # read_files parses the JSON manifest directly from the Volume (multiLine: the file is pretty-printed).
-MANIFEST = f"read_files('{VOL}/manifest.json', format => 'json', multiLine => true)"
+spark.sql(
+    "CREATE OR REPLACE TEMP VIEW manifest_raw AS SELECT * FROM read_files(:path, format => 'json', multiLine => true)",
+    args={"path": f"{VOL}/manifest.json"},
+)
 
 # Bronze: the manifest as received (personal data masked before upload), plus its header fields.
-spark.sql(f"""
-  CREATE OR REPLACE TABLE cx_bronze_manifest AS
+# Each run appends one row, so earlier manifests are kept.
+manifest_header = spark.sql("""
   SELECT sequenceNo AS submission_seq, projectNo AS project_no, gateway, typeCode AS type_code,
          submissionDate AS submission_date, to_json(struct(*)) AS raw_json
-  FROM {MANIFEST}""")
+  FROM manifest_raw""").withColumns({"run_id": F.lit(RUN_ID), "ingested_at": F.current_timestamp()})
+manifest_header.write.mode("append").option("mergeSchema", "true").saveAsTable("cx_bronze_manifest")
+spark.sql("""COMMENT ON TABLE cx_bronze_manifest IS
+  'Bronze: CORENET X submission manifest as received (personal data masked before upload), one row per run (run_id, ingested_at).'""")
 
 # Silver: one row per attachment, with its section, agency, type and fingerprint (fileHash).
-spark.sql(f"""
-  CREATE OR REPLACE TABLE cx_silver_submission_files AS
-  WITH m AS (SELECT sequenceNo, explode(attachments) AS a FROM {MANIFEST})
+spark.sql("""
+  CREATE OR REPLACE TABLE cx_silver_submission_files
+  COMMENT 'Silver: every file listed in the current submission manifest, with agency, section, type and fileHash.'
+  AS WITH m AS (SELECT sequenceNo, explode(attachments) AS a FROM manifest_raw)
   SELECT sequenceNo AS submission_seq, a.name AS file_name, a.sourcePath AS source_path,
          a.attachmentType AS attachment_type, a.discipline AS discipline,
          a.metadata.typeOfFile[0].value        AS type_of_file,
@@ -129,9 +148,12 @@ print("manifest attachments:", spark.table("cx_silver_submission_files").count()
 
 # Submission header: what this package is (one row).
 display(
-    spark.sql("""
+    spark.sql(
+        """
   SELECT submission_seq, project_no, gateway, type_code, submission_date
-  FROM cx_bronze_manifest""")
+  FROM cx_bronze_manifest WHERE run_id = :run_id""",
+        args={"run_id": RUN_ID},
+    )
 )
 
 # File inventory routed by agency and submission section (who reviews what), with the
@@ -166,7 +188,7 @@ display(
 display(
     spark.sql("""
   WITH listed AS (SELECT file_name, submission_seq FROM cx_silver_submission_files WHERE lower(file_name) LIKE '%.ifc'),
-       received AS (SELECT file_name FROM cx_bronze_ifc_files)
+       received AS (SELECT file_name FROM received_ifc_files)
   SELECT coalesce(r.file_name, l.file_name) AS model_file,
          CASE WHEN r.file_name IS NOT NULL AND l.file_name IS NOT NULL THEN 'received and listed in manifest'
               WHEN r.file_name IS NOT NULL THEN 'received, not listed in this manifest'
@@ -185,7 +207,7 @@ display(
 assert spark.catalog.tableExists("cx_ref_rules"), "Run 01_build_rule_library first (it is the Job's first task)."
 # Only approved rules are used.
 spark.sql("CREATE OR REPLACE TEMP VIEW active_rules AS SELECT * FROM cx_ref_rules WHERE is_active")
-assert spark.table("active_rules").count() > 0, "No approved rules in cx_ref_rules."
+assert not spark.table("active_rules").isEmpty(), "No approved rules in cx_ref_rules."
 display(
     spark.sql("""SELECT rule_id, clause_ref, rule_name, ifc_class, railing_role, source_pset, property_name,
                             min_mm, max_mm, source_page, doc_version, review_status, clause_text
@@ -223,10 +245,12 @@ OUT = (
     "value_num double, unit_to_mm double"
 )
 COLS = [c.split()[0] for c in OUT.split(", ")]
+BATCH_ROWS = 100_000  # property rows per batch returned to Spark
 
 
 def parse(it: Iterator[pd.DataFrame]) -> Iterator[pd.DataFrame]:
     import gc
+    import logging
     import os
 
     import ifcopenshell
@@ -257,8 +281,8 @@ def parse(it: Iterator[pd.DataFrame]) -> Iterator[pd.DataFrame]:
                     building = c
                     break
                 c = E.get_aggregate(c) or E.get_container(c)
-        except Exception:
-            pass
+        except Exception as e:  # keep the element; report it without a storey
+            logging.getLogger("ifc_parse").warning("No storey for %s: %s", el.GlobalId, e)
         return (storey.Name if storey else None, building.GlobalId if building else None)
 
     for pdf in it:
@@ -267,8 +291,8 @@ def parse(it: Iterator[pd.DataFrame]) -> Iterator[pd.DataFrame]:
             local = r["path"].replace("dbfs:/Volumes", "/Volumes")
             try:
                 model = ifcopenshell.open(local)
-            except Exception:
-                continue
+            except Exception as e:  # stop the run: a model that cannot be read must not drop out of the results
+                raise RuntimeError(f"Could not open IFC model {local}: {e}") from e
             unit_to_mm = U.calculate_unit_scale(model) * 1000.0  # project length unit -> mm
             projects = model.by_type("IfcProject")  # exactly one per IFC file
             project_ref = projects[0].Name if projects else None
@@ -295,6 +319,9 @@ def parse(it: Iterator[pd.DataFrame]) -> Iterator[pd.DataFrame]:
                             if pn == "id":
                                 continue
                             rows.append({**base, "prop_group": grp, "prop_name": pn, "value_text": str(pv), "value_num": num(pv)})
+                    if len(rows) >= BATCH_ROWS:  # hand rows to Spark in batches to keep memory flat
+                        yield pd.DataFrame(rows, columns=COLS)
+                        rows = []
             del model
             gc.collect()  # free the model before the next file
         yield pd.DataFrame(rows, columns=COLS)
@@ -302,13 +329,15 @@ def parse(it: Iterator[pd.DataFrame]) -> Iterator[pd.DataFrame]:
 
 # Parse one model per Spark job, so each model gets a Python worker to itself (large models need the
 # full worker memory). The first model replaces the table; the rest are appended.
-models = spark.table("cx_bronze_ifc_files").select("path", "discipline").orderBy("path").collect()
+models = spark.table("received_ifc_files").select("path", "discipline").orderBy("path").collect()
 for i, m in enumerate(models):
     one = spark.createDataFrame([(m.path, m.discipline)], "path string, discipline string")
     writer = one.mapInPandas(parse, schema=OUT).write
     writer = writer.mode("overwrite").option("overwriteSchema", "true") if i == 0 else writer.mode("append")
     writer.saveAsTable("cx_silver_ifc_properties")
     print("parsed", m.path.split("/")[-1])
+spark.sql("""COMMENT ON TABLE cx_silver_ifc_properties IS
+  'Silver: one row per property of each element the approved rules need, parsed from the IFC models (no 3D geometry).'""")
 print("silver rows:", spark.table("cx_silver_ifc_properties").count())
 display(
     spark.sql("""SELECT ifc_class, count(distinct ifc_guid) elements, count(*) property_rows
@@ -445,16 +474,22 @@ display(
 # MAGIC measured elements only (elements with a missing value are reported separately), and breaches to review
 # MAGIC leave out the kerb rails that were set aside (all breaches are still counted in "Breaches raw").
 
+
 # COMMAND ----------
+# The YAML needs full table names; each name part is quoted, so only an exact name can appear.
+def quoted(*parts):
+    return ".".join("`" + p.replace("`", "``") + "`" for p in parts)
+
+
 spark.sql(f"""
 CREATE OR REPLACE VIEW cx_gold_compliance_metrics
 WITH METRICS LANGUAGE YAML AS $$
 version: 1.1
-comment: "IFC compliance compliance measures over cx_gold_compliance_results"
-source: {CATALOG}.{SCHEMA}.cx_gold_compliance_results
+comment: "IFC compliance measures over cx_gold_compliance_results"
+source: "{quoted(CATALOG, SCHEMA, "cx_gold_compliance_results")}"
 joins:
   - name: rules
-    source: {CATALOG}.{SCHEMA}.cx_ref_rules
+    source: "{quoted(CATALOG, SCHEMA, "cx_ref_rules")}"
     'on': source.rule_id = rules.rule_id
     rely:
       at_most_one_match: true
@@ -492,7 +527,7 @@ measures:
   - name: Compliance rate
     expr: SUM(CASE WHEN source.value_status = 'compliant' THEN 1 ELSE 0 END) / NULLIF(SUM(CASE WHEN source.value_status <> 'value missing' THEN 1 ELSE 0 END), 0)
     comment: "Share of measured elements that comply. Elements with a missing value are excluded."
-$$""").collect()
+$$""")
 
 # The whole building, from the governed measures (the Summary below breaks this down per clause).
 display(
